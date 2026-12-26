@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { CloseIcon, DatabaseIcon, DownloadIcon } from "./Icons";
 import { decodeOfflineFile, OFFLINE_SAMPLE_CSV, parseOfflineCsv, type OfflineImportResult, type OfflineMarket } from "../standalone/offlineData.ts";
 
@@ -70,7 +71,7 @@ export default function OfflineImport({ onImport }: Props) {
       <button type="button" className="btn btn-ghost offline-import-button" onClick={() => setOpen(true)} title="导入本地 CSV，无需联网即可回放多年历史">
         <DatabaseIcon size={15} /> 导入数据
       </button>
-      {open && (
+      {open && createPortal(
         <div className="offline-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) setOpen(false); }}>
           <div className="offline-modal" role="dialog" aria-modal="true" aria-labelledby="offline-import-title" ref={dialogRef}>
             <div className="offline-modal-head">
@@ -101,7 +102,8 @@ export default function OfflineImport({ onImport }: Props) {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
