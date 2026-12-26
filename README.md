@@ -44,7 +44,6 @@
 
 - 无 pa_analyzer 规则标注 / 审核队列 / 右侧复盘面板。
 - 无后端服务和 SQLite 本地累积库，无东方财富 / 新浪 / CNBC 多源回退，无自动轮询。
-- 无线上的 GitHub Actions 自动部署：Pages 由 `npm run deploy` 手动触发（推送 `gh-pages` 分支，见下）。
 
 ## 开发与构建
 
@@ -55,10 +54,12 @@ npm ci               # 安装依赖
 npm test             # 运行前端逻辑与布局单测（80 项，含 A 股数据、账户规则与随机回放测试）
 npm run build        # tsc --noEmit + vite 构建 + 内联，输出 ./gold-brooks-replay.html
 npm run dev          # 本地开发预览（Vite）
-npm run deploy       # 重新构建单文件并把 gold-brooks-replay.html 推到 gh-pages 发布页
+npm run deploy       # 手动备用：构建并推送 gh-pages（需要 gh 或 GITHUB_TOKEN）
 ```
 
-`npm run deploy` 需要 `gh auth login`（`repo` 权限）或环境变量 `GITHUB_TOKEN`，仓库名从 `origin` 远程解析。发布分支 `gh-pages` 只含 `index.html`（即单文件 HTML 的副本）与空的 `.nojekyll`，GitHub Pages 来源设为 `gh-pages` 根目录；提交 `main` 不会自动上线，需手动执行 `npm run deploy`。
+**自动部署**：`.github/workflows/deploy-pages.yml` 会在每次推送到 `main` 后运行全部测试、重新构建单文件 HTML，并发布到 GitHub Pages；无需再手动执行发布命令。也可以在 Actions 页面手动触发 `Deploy GitHub Pages`。
+
+`npm run deploy` 仅作为本地手动备用方式，需要 `gh auth login`（`repo` 权限）或环境变量 `GITHUB_TOKEN`，会把单文件 HTML 推送到 `gh-pages` 分支。
 
 ## 目录结构
 
