@@ -54,9 +54,13 @@ interface Props {
     target: number | null;
   }) => void;
   onClosePosition: (qty: number | null) => void;
+  /** One-click close: flatten the full position at the current replay close. */
+  onCloseAll: () => void;
   onUpdateBracket: (patch: { stop?: number | null; target?: number | null }) => void;
   onCancelOrder: (id: string) => void;
   onResetAccount: () => void;
+  /** Zero out stats / closed-trade history, keeping any open position & orders. */
+  onResetStats: () => void;
   notify: (type: NotifyType, message: string) => void;
   /** Account currency: USD for spot gold, CNY for Chinese futures. */
   currency?: "USD" | "CNY";
@@ -255,9 +259,11 @@ export default function TradeDock({
   onPlaceMarket,
   onPlacePending,
   onClosePosition,
+  onCloseAll,
   onUpdateBracket,
   onCancelOrder,
   onResetAccount,
+  onResetStats,
   notify,
   currency = "USD",
   qtyUnit = "盎司",
@@ -739,9 +745,20 @@ export default function TradeDock({
                 <div className="tv-history">
                   <div className="tv-history-head">
                     <b>已平仓记录（{history.length}）</b>
-                    <button type="button" className="tv-mini-btn" onClick={exportCsv} disabled={history.length === 0}>
-                      导出 CSV
-                    </button>
+                    <div className="tv-history-actions">
+                      <button
+                        type="button"
+                        className="tv-mini-btn danger"
+                        onClick={onResetStats}
+                        disabled={history.length === 0 && account.realized_pnl === 0}
+                        title="统计清零：清空已平仓记录、盈亏与胜率统计（当前持仓与挂单保留）"
+                      >
+                        统计清零
+                      </button>
+                      <button type="button" className="tv-mini-btn" onClick={exportCsv} disabled={history.length === 0}>
+                        导出 CSV
+                      </button>
+                    </div>
                   </div>
                   {history.length === 0 ? (
                     <div className="tv-history-empty">还没有已平仓的交易。价格触及止损 / 止盈、手动平仓或反手后，会在这里生成记录并计入统计。</div>
@@ -984,17 +1001,27 @@ export default function TradeDock({
             <i /> 模拟交易
           </span>
           {position ? (
-            <button
-              type="button"
-              className="tv-strip-pos clickable"
-              onClick={() => toggleTab("positions")}
-              title="展开持仓明细"
-            >
-              <b className={`tv-pos-side ${position.side}`}>{position.side === "buy" ? "多" : "空"}</b>
-              <span className="tv-strip-qty">{fmtQty(position.qty)}</span>
-              <span className="tv-strip-at">@{fmtPrice(position.avg_price)}</span>
-              <b className={toneClass(position.unrealized_pnl)}>{moneySigned(position.unrealized_pnl)}</b>
-            </button>
+            <>
+              <button
+                type="button"
+                className="tv-strip-pos clickable"
+                onClick={() => toggleTab("positions")}
+                title="展开持仓明细"
+              >
+                <b className={`tv-pos-side ${position.side}`}>{position.side === "buy" ? "多" : "空"}</b>
+                <span className="tv-strip-qty">{fmtQty(position.qty)}</span>
+                <span className="tv-strip-at">@{fmtPrice(position.avg_price)}</span>
+                <b className={toneClass(position.unrealized_pnl)}>{moneySigned(position.unrealized_pnl)}</b>
+              </button>
+              <button
+                type="button"
+                className="tv-close-all-btn"
+                onClick={onCloseAll}
+                title="一键平仓：按当前回放 K 线收盘价一次平掉全部持仓（挂单保留）"
+              >
+                一键平仓
+              </button>
+            </>
           ) : (
             <span className="tv-strip-pos muted">空仓</span>
           )}

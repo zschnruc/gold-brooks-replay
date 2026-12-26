@@ -385,6 +385,19 @@ export default function StandaloneApp() {
     [trading.position, trading.last_price, currentCommandBarTs, appendTradeCommand, showToast, tradeQtyUnit]
   );
 
+  /** One-click close: flatten the whole position at the current replay close. */
+  const closeAllPosition = useCallback(() => {
+    const pos = trading.position;
+    const barTs = currentCommandBarTs();
+    if (!pos || !barTs) return;
+    setReplayPlaying(false);
+    appendTradeCommand({ type: "close", qty: pos.qty, bar_ts: barTs });
+    showToast({
+      type: "success",
+      message: `一键平仓：已按 ${(trading.last_price ?? pos.last_price).toFixed(2)} 平掉${pos.side === "buy" ? "多" : "空"}单 ${pos.qty} ${tradeQtyUnit}`,
+    });
+  }, [trading.position, trading.last_price, currentCommandBarTs, appendTradeCommand, showToast, tradeQtyUnit]);
+
   const updateTradeBracket = useCallback(
     (patch: { stop?: number | null; target?: number | null }) => {
       const pos = trading.position;
@@ -444,6 +457,24 @@ export default function StandaloneApp() {
     persistCommands([], symbolRef.current);
     showToast({ type: "info", message: "模拟账户已重置：持仓、挂单与交易记录已清空" });
   }, [persistCommands, showToast]);
+
+  /** Zero out stats / closed-trade history / realized P&L, keeping any open position & pending orders. */
+  const resetStats = useCallback(() => {
+    const barTs = currentCommandBarTs();
+    if (!barTs) return;
+    if (trading.history.length === 0 && trading.account.realized_pnl === 0) {
+      showToast({ type: "info", message: "统计数据已为 0，无需清零" });
+      return;
+    }
+    setReplayPlaying(false);
+    appendTradeCommand({ type: "reset_stats", bar_ts: barTs });
+    showToast({
+      type: "info",
+      message: trading.position
+        ? "统计已清零：已平仓记录 / 盈亏 / 胜率归零，当前持仓与挂单保留"
+        : "统计已清零：已平仓记录 / 盈亏 / 胜率全部归零",
+    });
+  }, [currentCommandBarTs, trading.history.length, trading.account.realized_pnl, trading.position, appendTradeCommand, showToast]);
 
   const stepReplay = useCallback(
     (delta: number) => {
@@ -773,9 +804,11 @@ export default function StandaloneApp() {
                 onPlaceMarket={placeMarketOrder}
                 onPlacePending={placePendingOrder}
                 onClosePosition={closePosition}
+                onCloseAll={closeAllPosition}
                 onUpdateBracket={updateTradeBracket}
                 onCancelOrder={cancelOrder}
                 onResetAccount={resetAccount}
+                onResetStats={resetStats}
                 notify={notify}
                 currency={tradeCurrency}
                 qtyUnit={tradeQtyUnit}

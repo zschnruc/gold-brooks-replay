@@ -3526,6 +3526,11 @@ code {
   font-weight: 700;
   color: var(--ink-2);
 }
+.tv-history-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .tv-history-empty {
   padding: 10px;
   font-size: 10.5px;
@@ -3856,6 +3861,29 @@ code {
 .tv-strip-pos.clickable:hover {
   border-color: var(--gold);
   background: #fff;
+}
+.tv-close-all-btn {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--gold-line);
+  background: var(--gold-soft);
+  color: var(--gold-deep);
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.tv-close-all-btn:hover {
+  border-color: var(--gold);
+  background: #f0dfc0;
+  color: #7a571e;
+}
+.tv-close-all-btn:active {
+  transform: translateY(1px);
 }
 .tv-strip-pos b.up {
   color: var(--bull);
@@ -5586,6 +5614,11 @@ code {
   .tv-strip-pos {
     padding: 2px 6px;
     font-size: 10px;
+  }
+  .tv-close-all-btn {
+    height: 22px;
+    padding: 0 6px;
+    font-size: 9.5px;
   }
   .tv-expand-btn {
     grid-area: expand;

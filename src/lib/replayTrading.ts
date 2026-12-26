@@ -47,7 +47,7 @@ export interface TradeCommand {
   created_at: string;
   /** Replay bar at which the user performed this action. */
   bar_ts: string;
-  type: "place" | "close" | "bracket" | "cancel" | "modify";
+  type: "place" | "close" | "bracket" | "cancel" | "modify" | "reset_stats";
   /** place */
   side?: Side;
   kind?: OrderKind;
@@ -520,6 +520,21 @@ export function evaluateTrading(
         }
         return;
       }
+      case "reset_stats": {
+        // Zero-out statistics and realized P&L while keeping any open position
+        // and working orders: a deterministic "new stats period" marker.
+        // Entry fills of the still-open position stay so its chart marker remains.
+        const openSide = position?.side;
+        const openedIndex = position?.opened_index ?? -1;
+        const keptEntries = openSide
+          ? fills.filter((f) => f.action === "entry" && f.position_side === openSide && f.index >= openedIndex)
+          : [];
+        history.length = 0;
+        fills.length = 0;
+        for (const f of keptEntries) fills.push({ ...f, id: `f${fills.length + 1}` });
+        balance = PAPER_INITIAL_BALANCE;
+        return;
+      }
       default:
         return;
     }
@@ -894,7 +909,8 @@ function parseCommandList(raw: string | null): TradeCommand[] {
         c.type === "close" ||
         c.type === "bracket" ||
         c.type === "cancel" ||
-        c.type === "modify"
+        c.type === "modify" ||
+        c.type === "reset_stats"
       );
     });
   } catch {
