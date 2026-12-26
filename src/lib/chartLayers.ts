@@ -13,6 +13,8 @@ export interface ChartLayers {
   swings: boolean;
   /** Wedge trend-line connections. */
   wedges: boolean;
+  /** Intraday session shading + labels: CN futures day/night; spot gold Asian/European/US. */
+  sessionBands: boolean;
   /** Trading-day separator lines and date labels. */
   sessions: boolean;
   /** Paper-trading fill markers (entries/exits + P&L). */
@@ -33,6 +35,7 @@ export const DEFAULT_CHART_LAYERS: ChartLayers = {
   levels: true,
   swings: false,
   wedges: true,
+  sessionBands: true,
   sessions: true,
   tradeMarks: true,
   tradeLines: true,
@@ -66,7 +69,14 @@ export const CHART_LAYER_GROUPS: ChartLayerGroup[] = [
   },
   {
     title: "时段",
-    items: [{ key: "sessions", label: "交易日分隔线", hint: "交易日竖向分隔与日期" }],
+    items: [
+      {
+        key: "sessionBands",
+        label: "时段色带与时间标注",
+        hint: "国内期货：日盘 / 夜盘；现货黄金：亚盘 / 欧盘 / 美盘（色带 + 名称 + 起止时间）",
+      },
+      { key: "sessions", label: "交易日分隔线", hint: "交易日竖向分隔与日期" },
+    ],
   },
   {
     title: "手动画线",

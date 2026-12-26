@@ -18,6 +18,7 @@ import {
 
 import { round2, type TradingResult } from "../lib/replayTrading";
 import type { ChartLayers } from "../lib/chartLayers";
+import { buildSessionBands, type SessionTone } from "../lib/sessionBands";
 import {
   FIB_LEVELS,
   computeChannelOffset,
@@ -90,8 +91,20 @@ interface OverlayLine {
   orderId?: string;
 }
 
+interface SessionBandView {
+  key: string;
+  tone: SessionTone;
+  label: string;
+  timeRange: string;
+  left: number;
+  width: number;
+}
+
 interface OverlayState {
   separators: { x: number; label: string; key: string }[];
+  sessionBands: SessionBandView[];
+  /** Bottom of the plot area (above the time axis), used to size session bands. */
+  plotBottom: number;
   risk: Band | null;
   reward: Band | null;
   tradeRisk: Band | null;
@@ -300,6 +313,8 @@ export default function ChartPanel({
   const [hover, setHover] = useState<{ bar: Bar; x: number; y: number } | null>(null);
   const [overlay, setOverlay] = useState<OverlayState>({
     separators: [],
+    sessionBands: [],
+    plotBottom: 0,
     risk: null,
     reward: null,
     tradeRisk: null,
@@ -1002,6 +1017,39 @@ export default function ChartPanel({
       }
     }
 
+    const metrics = getStageMetrics();
+    const plotRight = metrics?.plotRight ?? width;
+    const plotBottom = metrics?.plotBottom ?? height;
+    const bands: SessionBandView[] = [];
+    if (lv.sessionBands) {
+      const tsApi = chart.timeScale();
+      for (const seg of buildSessionBands(bs)) {
+        // lightweight-charts only accepts integer logical indexes, so compute
+        // the half-bar padding from a neighbouring bar instead of using x ± 0.5.
+        const rawL = tsApi.logicalToCoordinate(seg.startIdx as unknown as Logical);
+        const rawR = tsApi.logicalToCoordinate(seg.endIdx as unknown as Logical);
+        if (rawL === null || rawR === null) continue;
+        let spacing = 6;
+        const nIdx = seg.endIdx + 1 < bs.length ? seg.endIdx + 1 : seg.endIdx - 1;
+        const rawN = nIdx >= 0 && nIdx !== seg.endIdx ? tsApi.logicalToCoordinate(nIdx as unknown as Logical) : null;
+        if (rawN !== null) {
+          const s = Math.abs(Number(rawN) - Number(rawR));
+          if (Number.isFinite(s) && s > 0) spacing = s;
+        }
+        const left = Math.max(0, Math.min(plotRight, Number(rawL) - spacing / 2));
+        const right = Math.max(0, Math.min(plotRight, Number(rawR) + spacing / 2));
+        if (right - left < 1.5) continue;
+        bands.push({
+          key: seg.key,
+          tone: seg.tone,
+          label: seg.label,
+          timeRange: seg.timeRange,
+          left,
+          width: right - left,
+        });
+      }
+    }
+
     let risk: OverlayState["risk"] = null;
     let reward: OverlayState["reward"] = null;
     const sel = selectedRef.current;
@@ -1156,8 +1204,8 @@ export default function ChartPanel({
       lastTop = t;
     }
 
-    setOverlay({ separators: seps, risk, reward, tradeRisk, tradeReward, tradeLines, width, height });
-  }, []);
+    setOverlay({ separators: seps, sessionBands: bands, plotBottom, risk, reward, tradeRisk, tradeReward, tradeLines, width, height });
+  }, [getStageMetrics]);
 
   const scheduleOverlay = useCallback(() => {
     if (overlayRafRef.current !== null) return;
@@ -2018,6 +2066,20 @@ export default function ChartPanel({
         </div>
       )}
       <div className="chart-overlay">
+        {overlay.sessionBands.map((b) => (
+          <div
+            className={`session-band tone-${b.tone}`}
+            key={`band-${b.key}`}
+            style={{ left: `${b.left}px`, width: `${b.width}px`, height: `${overlay.plotBottom}px` }}
+          >
+            {b.width >= 44 && (
+              <span className="session-band-tag">
+                {b.label}
+                {b.width >= 112 && <i>{b.timeRange}</i>}
+              </span>
+            )}
+          </div>
+        ))}
         {overlay.separators.map((s) => (
           <div className="session-sep" key={s.key} style={{ left: `${s.x}px` }}>
             <span>{s.label}</span>

@@ -24,7 +24,11 @@
 - **K 线回放**：点击任意 K 线选起点，逐根 `←/→/空格` 回放，0.5×–8× 调速，`Esc` 退出；回放进行中需先退出才能重新选择起点（防误触）；无未来函数（只绘制回放游标之前的数据）。
 - **模拟交易**（与工作台同一套撮合引擎）：初始资金 100,000、杠杆 1:100；市价 / 限价 / 止损挂单、括号止损止盈、加仓 / 平半 / 反手 / 全部平仓、可拖动图表价位线；持仓 / 订单 / 账户 / 统计面板与 CSV 导出；黄金按 **美元 / 盎司**，国内期货按 **人民币 / 手**；交易命令按品种隔离保存。
 - **手动画线**：8 种工具（趋势线 / 射线 / 水平线 / 垂直线 / 平行通道 / 矩形 / 斐波那契回撤 / 文字），6 色 3 线宽，拖动控制点调整，`Delete` 删除，`Esc` 取消。
-- **其他**：「显示」图层开关（EMA20 / EMA50 / ATR / 成交量 / 时段背景 / 交易标记等）、K 线窗口最大化（铺满视口，再点或 `Esc` 还原）、回放与成交标记。
+- **时段标注**：K 线图上按交易时段铺半透明色带并标出名称与起止时间（北京时间），随缩放自动显示/隐藏；「显示 → 时段色带与时间标注」可单独开关。
+  - 国内期货：**日盘**（09:00–15:00，含 10:15–10:30 小节休与 11:30–13:30 午休，合并为一条色带）、**夜盘**（21:00 起至次日凌晨，按品种实际收盘时间标注，如 23:00 / 01:00 / 02:30）。
+  - 现货黄金：**亚盘**（09:00–15:00）、**欧盘**（15:00–21:30 夏令时 / 15:00–22:30 冬令时）、**美盘**（21:30–04:00 夏令时 / 22:30–05:00 冬令时，随美国夏令时切换）。
+  - 页头最新 K 线旁显示当前所处时段胶囊，页脚图例对应各时段色块；无行情的盘间休市不着色。
+- **其他**：「显示」图层开关（时段色带与时间标注 / 交易日分隔线 / EMA20 / ATR / 交易标记等）、K 线窗口最大化（铺满视口，再点或 `Esc` 还原）、回放标记。
 - **持久化**：模拟交易命令、画线、图层与上次品种保存在浏览器 `localStorage`（`gold-pa-replay-trading-v2:{SYMBOL}`、`gold-pa-drawings-v1:{SYMBOL}`、`gold-pa-chart-layers-v1`、`gold-pa-instrument-v1`）。`file://` 打开时为该文件独立的本地存储。
 
 ## 不包含
@@ -39,7 +43,7 @@
 
 ```bash
 npm ci               # 安装依赖
-npm test             # 运行前端逻辑单测（41 项：数据层 10 + 回放模拟交易 23 + 画线数据模型 8）
+npm test             # 运行前端逻辑单测（48 项：数据层 10 + 回放模拟交易 23 + 画线数据模型 8 + 时段色带 7）
 npm run build        # tsc --noEmit + vite 构建 + 内联，输出 ./gold-brooks-replay.html
 npm run dev          # 本地开发预览（Vite）
 npm run deploy       # 重新构建单文件并把 gold-brooks-replay.html 推到 gh-pages 发布页
@@ -62,7 +66,7 @@ src/
     tvData.ts                  直连 TradingVue 抓取与解析、北京时间、时段分类、EMA/ATR、合约映射
     catalog.ts                 内嵌 71 个 TradingVue 品种目录
   components/                  ChartPanel / ReplayBar / TradeDock / DrawingToolbar / LayersMenu / InstrumentMenu / Icons
-  lib/                         replayTrading（撮合引擎）/ chartDrawings / chartLayers / format / instruments
+  lib/                         replayTrading（撮合引擎）/ chartDrawings / chartLayers / sessionBands（日盘夜盘、亚欧美盘分组）/ format / instruments
   types.ts  styles.css
 tests/                         node:test 单测（node --test tests/*.test.ts）
 ```

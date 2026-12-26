@@ -15,7 +15,7 @@ import {
   type DrawingTool,
 } from "../lib/chartDrawings";
 import { loadChartLayers, saveChartLayers, type ChartLayers } from "../lib/chartLayers";
-import { fmtPercent, fmtPrice, fmtShort } from "../lib/format";
+import { fmtPercent, fmtPrice, fmtShort, goldSessionCN } from "../lib/format";
 import {
   evaluateTrading,
   loadTradeCommands,
@@ -625,6 +625,14 @@ export default function StandaloneApp() {
                         {inst.provider === "tradingvue_futures" ? "TradingVue 期货" : "TradingVue"}
                       </span>
                     )}
+                    {lastBar?.gold_session && (
+                      <span
+                        className={`session-pill tone-${lastBar.gold_session}`}
+                        title={`最新一根 K 线所处时段：${goldSessionCN(lastBar.gold_session)}`}
+                      >
+                        {goldSessionCN(lastBar.gold_session)}
+                      </span>
+                    )}
                   </div>
                   <div className="price-row">
                     <span className={`last-price ${up ? "up" : "down"}`}>{fmtPrice(lastClose)}</span>
@@ -780,6 +788,29 @@ export default function StandaloneApp() {
                       <i className="legend-line" style={{ background: "#2962FF" }} /> 手动画线 {drawings.length} 条
                     </span>
                   )}
+                  {chartLayers.sessionBands &&
+                    (inst.market === "xauusd" ? (
+                      <>
+                        <span className="legend-item">
+                          <i className="legend-swatch tone-asian" /> 亚盘
+                        </span>
+                        <span className="legend-item">
+                          <i className="legend-swatch tone-european" /> 欧盘
+                        </span>
+                        <span className="legend-item">
+                          <i className="legend-swatch tone-us" /> 美盘
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="legend-item">
+                          <i className="legend-swatch tone-day" /> 日盘
+                        </span>
+                        <span className="legend-item">
+                          <i className="legend-swatch tone-night" /> 夜盘
+                        </span>
+                      </>
+                    ))}
                   {chartLayers.sessions && (
                     <span className="legend-item">
                       <i className="legend-line sep" /> 交易日分隔
