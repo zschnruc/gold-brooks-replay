@@ -2,7 +2,7 @@
 
 把 **TradingVue 5 分钟 K 线 + 逐根回放 + 模拟交易 + 手动画线** 打包进**一个 HTML 文件**的轻量交易训练工具。双击用 Chrome / Edge 打开即可使用，不需要后端、不需要联网服务、不依赖其他文件。
 
-直接下载 / 打开仓库根目录的 **[`gold-brooks-replay.html`](./gold-brooks-replay.html)**（约 513 KB，React、Lightweight Charts、JS、CSS 全部内联）。
+直接下载 / 打开仓库根目录的 **[`gold-brooks-replay.html`](./gold-brooks-replay.html)**（约 528 KB，React、Lightweight Charts、JS、CSS 全部内联）。
 
 在线版（GitHub Pages，内容与 `gold-brooks-replay.html` 完全一致）：**https://zschnruc.github.io/gold-brooks-replay/**
 
@@ -28,7 +28,11 @@
   - 国内期货：**日盘**（09:00–15:00，含 10:15–10:30 小节休与 11:30–13:30 午休，合并为一条色带）、**夜盘**（21:00 起至次日凌晨，按品种实际收盘时间标注，如 23:00 / 01:00 / 02:30）。
   - 现货黄金：**亚盘**（09:00–15:00）、**欧盘**（15:00–21:30 夏令时 / 15:00–22:30 冬令时）、**美盘**（21:30–04:00 夏令时 / 22:30–05:00 冬令时，随美国夏令时切换）。
   - 页头最新 K 线旁显示当前所处时段胶囊，页脚图例对应各时段色块；无行情的盘间休市不着色。
-- **其他**：「显示」图层开关（时段色带与时间标注 / 交易日分隔线 / EMA20 / ATR / 交易标记等）、K 线窗口最大化（铺满视口，再点或 `Esc` 还原）、回放标记。
+- **其他**：「显示」图层开关（时段色带与时间标注 / 交易日分隔线 / EMA20 / ATR / 交易标记等）、K 线窗口最大化（再点或 `Esc` 还原）、回放标记。
+- **界面与自适应**：
+  - 桌面 / 平板 / 手机均为单列流式布局（不再有 1120px 固定最小宽度，`100dvh` 适配移动端动态视口）：状态提示与画线工具合并为一行工具栏；手机端画线工具横向滑动、图层面板收成图标 + 计数。
+  - 手机端模拟交易票条改为两行网格——第一行跨品种持仓摘要 + 展开按钮，第二行数量 / 止损止盈 / 挂单 / SELL / BUY 始终在视口内；展开后的持仓与挂单改为卡片式（平半 / 平仓 / 取消无需横向滚动），交易弹层变为底部面板，提示浮层固定在 BUY / SELL 上方。
+  - **K 线窗口最大化**：隐藏页面顶栏与页脚，但始终保留图表头、画线工具、底部回放条与模拟交易票条在窗口内；图表区域自适应剩余高度（`flex: 1 1 0; min-height: 0`），短屏 / 横屏自动压缩次要信息并隐藏图例页脚，因此最大化时回放与模拟交易不会被挤出窗口。
 - **持久化**：模拟交易命令、画线、图层与上次品种保存在浏览器 `localStorage`（`gold-pa-replay-trading-v2:{SYMBOL}`、`gold-pa-drawings-v1:{SYMBOL}`、`gold-pa-chart-layers-v1`、`gold-pa-instrument-v1`）。`file://` 打开时为该文件独立的本地存储。
 
 ## 不包含
@@ -43,7 +47,7 @@
 
 ```bash
 npm ci               # 安装依赖
-npm test             # 运行前端逻辑单测（48 项：数据层 10 + 回放模拟交易 23 + 画线数据模型 8 + 时段色带 7）
+npm test             # 运行前端逻辑与布局单测（53 项：数据层 10 + 回放模拟交易 23 + 画线数据模型 8 + 时段色带 7 + 响应式布局 5）
 npm run build        # tsc --noEmit + vite 构建 + 内联，输出 ./gold-brooks-replay.html
 npm run dev          # 本地开发预览（Vite）
 npm run deploy       # 重新构建单文件并把 gold-brooks-replay.html 推到 gh-pages 发布页
@@ -68,5 +72,5 @@ src/
   components/                  ChartPanel / ReplayBar / TradeDock / DrawingToolbar / LayersMenu / InstrumentMenu / Icons
   lib/                         replayTrading（撮合引擎）/ chartDrawings / chartLayers / sessionBands（日盘夜盘、亚欧美盘分组）/ format / instruments
   types.ts  styles.css
-tests/                         node:test 单测（node --test tests/*.test.ts）
+tests/                         node:test 单测（node --test tests/*.test.ts；含 responsiveLayout 布局约束回归）
 ```

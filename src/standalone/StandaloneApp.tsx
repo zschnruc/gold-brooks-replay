@@ -692,27 +692,29 @@ export default function StandaloneApp() {
                 </div>
               </div>
 
-              <div className="filter-bar">
-                <div className="filters-left">
-                  <span className="muted-small">
-                    逐根回放（点击 K 线选起点） · 模拟交易（初始 100,000 {tradeCurrency === "CNY" ? "元" : "美元"}，杠杆 1:100） · 手动画线按品种保存在本机
-                  </span>
+              <div className="chart-tools">
+                <div className="filter-bar">
+                  <div className="filters-left">
+                    <span className="muted-small">
+                      逐根回放（点击 K 线选起点） · 模拟交易（初始 100,000 {tradeCurrency === "CNY" ? "元" : "美元"}，杠杆 1:100） · 手动画线按品种保存在本机
+                    </span>
+                  </div>
+                  <div className="filters-right">
+                    <LayersMenu value={chartLayers} onChange={setChartLayers} />
+                  </div>
                 </div>
-                <div className="filters-right">
-                  <LayersMenu value={chartLayers} onChange={setChartLayers} />
-                </div>
-              </div>
 
-              <DrawingToolbar
-                activeTool={activeTool}
-                onToolChange={setActiveTool}
-                color={drawingColor}
-                onColorChange={setDrawingColor}
-                lineWidth={drawingLineWidth}
-                onLineWidthChange={setDrawingLineWidth}
-                count={drawings.length}
-                onClear={clearDrawings}
-              />
+                <DrawingToolbar
+                  activeTool={activeTool}
+                  onToolChange={setActiveTool}
+                  color={drawingColor}
+                  onColorChange={setDrawingColor}
+                  lineWidth={drawingLineWidth}
+                  onLineWidthChange={setDrawingLineWidth}
+                  count={drawings.length}
+                  onClear={clearDrawings}
+                />
+              </div>
 
               <ChartPanel
                 bars={replayBars}

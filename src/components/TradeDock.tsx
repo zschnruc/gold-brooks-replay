@@ -585,22 +585,22 @@ export default function TradeDock({
                   </div>
                   {orders.map((o) => (
                     <div className="tv-tr tv-order-row" key={o.id}>
-                      <span className="tv-order-name">
+                      <span data-label="挂单" className="tv-order-name">
                         <i className={`tv-side-chip sm ${o.side}`}>{o.side === "buy" ? "买" : "卖"}</i>
                         {sideCN(o.side)}
                         {orderKindCN(o.kind)} · {fmtQty(o.qty)} {qtyUnit}
                       </span>
-                      <span className="tv-num tv-strong">{fmtPrice(o.price)}</span>
-                      <span className="tv-num tv-muted">
+                      <span data-label="触发价" className="tv-num tv-strong">{fmtPrice(o.price)}</span>
+                      <span data-label="距现价" className="tv-num tv-muted">
                         {o.distance >= 0 ? "+" : ""}
                         {o.distance.toFixed(2)} · {signedPct(o.distance_pct)}
                       </span>
-                      <span className="tv-num tv-muted">
+                      <span data-label="附带止损 / 止盈" className="tv-num tv-muted">
                         {o.stop !== null || o.target !== null
                           ? `SL ${o.stop !== null ? fmtPrice(o.stop) : "—"} / TP ${o.target !== null ? fmtPrice(o.target) : "—"}`
                           : "—"}
                       </span>
-                      <span className="tv-right">
+                      <span className="tv-right tv-order-actions">
                         <button type="button" className="tv-mini-btn" onClick={() => onCancelOrder(o.id)}>
                           取消
                         </button>
@@ -1032,7 +1032,7 @@ export default function TradeDock({
           </div>
           <button
             type="button"
-            className={`tv-pill ${bracketArmed ? "armed" : ""}`}
+            className={`tv-pill bracket-pill ${bracketArmed ? "armed" : ""}`}
             data-pop-trigger
             onClick={openBracketPopover}
             title={bracketTitle}
@@ -1041,7 +1041,7 @@ export default function TradeDock({
           </button>
           <button
             type="button"
-            className={`tv-pill ${orders.length > 0 ? "armed" : ""}`}
+            className={`tv-pill pending-pill ${orders.length > 0 ? "armed" : ""}`}
             data-pop-trigger
             onClick={openPendingPopover}
             title="按限价或止损价挂单（需要处于逐根回放中）"
@@ -1125,14 +1125,14 @@ function PositionRow({
           <span className="tv-right">操作</span>
         </div>
         <div className="tv-tr tv-pos-row">
-          <span>
+          <span data-label="持仓">
             <i className={`tv-side-chip ${side}`}>{side === "buy" ? "BUY" : "SELL"}</i>
             <em className="tv-pos-cn">{side === "buy" ? "多头" : "空头"}</em>
           </span>
-          <span className="tv-num tv-strong">{fmtQty(position.qty)}</span>
-          <span className="tv-num">{fmtPrice(position.avg_price)}</span>
-          <span className={`tv-num ${pnlClass}`}>{fmtPrice(position.last_price)}</span>
-          <span>
+          <span data-label="数量" className="tv-num tv-strong">{fmtQty(position.qty)}</span>
+          <span data-label="开仓均价" className="tv-num">{fmtPrice(position.avg_price)}</span>
+          <span data-label="最新价" className={`tv-num ${pnlClass}`}>{fmtPrice(position.last_price)}</span>
+          <span data-label="止损">
             <BracketInput
               kind="stop"
               value={position.stop}
@@ -1142,7 +1142,7 @@ function PositionRow({
               notify={notify}
             />
           </span>
-          <span>
+          <span data-label="止盈">
             <BracketInput
               kind="target"
               value={position.target}
@@ -1152,7 +1152,7 @@ function PositionRow({
               notify={notify}
             />
           </span>
-          <span className={`tv-right tv-pnl-cell ${pnlClass}`}>
+          <span data-label="浮动盈亏" className={`tv-right tv-pnl-cell ${pnlClass}`}>
             <b>{moneySigned(position.unrealized_pnl)}</b>
             <em>{signedPct(position.unrealized_pct)}</em>
           </span>

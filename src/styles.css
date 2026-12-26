@@ -114,7 +114,9 @@ code {
 
 .app-shell {
   height: 100vh;
-  min-width: 1120px;
+  height: 100dvh;
+  width: 100%;
+  max-width: 100vw;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -125,11 +127,11 @@ code {
 /* ------------------------------------------------------------------ */
 .topbar {
   flex: none;
-  height: 62px;
+  height: 56px;
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 0 22px;
+  gap: 16px;
+  padding: 0 18px;
   background: rgba(252, 250, 245, 0.86);
   border-bottom: 1px solid rgba(213, 202, 184, 0.72);
   backdrop-filter: blur(14px);
@@ -271,7 +273,7 @@ code {
 
 .top-progress {
   position: absolute;
-  top: 61px;
+  top: 55px;
   left: 0;
   right: 0;
   height: 2px;
@@ -412,16 +414,17 @@ code {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 392px;
-  gap: 16px;
-  padding: 14px 20px 10px;
+  gap: 14px;
+  padding: 12px 18px 8px;
 }
 
 .workspace-empty {
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* Maximized K-line window: hide page chrome and side panel so the chart card
-   fills the entire viewport (chart-stage flexes to the remaining height). */
+/* Maximized K-line window: hide page chrome so the chart card fills the
+   viewport, while the replay bar and paper-trading dock stay pinned inside
+   the window (the chart stage flexes to whatever height remains). */
 .app-shell.chart-maximized .topbar,
 .app-shell.chart-maximized .app-footer {
   display: none;
@@ -438,6 +441,9 @@ code {
   border: none;
   border-radius: 0;
   box-shadow: none;
+}
+.app-shell.chart-maximized .chart-footer {
+  display: none;
 }
 
 .chart-card {
@@ -510,8 +516,8 @@ code {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 14px;
-  padding: 14px 16px 10px 18px;
+  gap: 12px;
+  padding: 10px 16px 8px 18px;
 }
 .price-head {
   min-width: 0;
@@ -833,8 +839,8 @@ code {
 
 /* Chart stage */
 .chart-stage {
-  flex: 1;
-  min-height: 180px;
+  flex: 1 1 0;
+  min-height: 0;
   position: relative;
   background: #fbf8f2;
   overflow: hidden;
@@ -1040,9 +1046,9 @@ code {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 42px;
-  padding: 5px 14px;
+  gap: 9px;
+  min-height: 40px;
+  padding: 4px 12px;
   border-top: 1px solid var(--line);
   background: rgba(247, 242, 232, 0.62);
 }
@@ -1256,10 +1262,10 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 7px 17px;
+  padding: 5px 16px;
   border-top: 1px solid var(--line);
   background: rgba(247, 242, 232, 0.5);
-  min-height: 35px;
+  min-height: 30px;
 }
 .chart-footer-left {
   display: flex;
@@ -2920,7 +2926,7 @@ code {
 .tv-body {
   display: flex;
   flex-direction: column;
-  height: clamp(152px, 24vh, 232px);
+  height: clamp(144px, 23dvh, 224px);
   border-bottom: 1px solid var(--line);
   background: linear-gradient(180deg, #faf6ee 0%, #f3ece0 100%);
 }
@@ -3738,8 +3744,8 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 50px;
-  padding: 6px 10px 6px 12px;
+  min-height: 48px;
+  padding: 5px 10px 5px 12px;
   background: rgba(252, 250, 245, 0.92);
 }
 .tv-strip-left {
@@ -4029,12 +4035,12 @@ code {
 /* ------------------------------------------------------------------ */
 .app-footer {
   flex: none;
-  height: 28px;
+  height: 26px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 0 22px;
+  padding: 0 18px;
   font-size: 10px;
   color: var(--muted-2);
   white-space: nowrap;
@@ -4970,25 +4976,64 @@ code {
 }
 
 /* ------------------------------------------------------------------ */
-/* Responsive tweaks (desktop-first)                                   */
+/* Combined chart toolbar: drawing tools + status hint + layers menu   */
 /* ------------------------------------------------------------------ */
-@media (max-width: 1500px) {
-  .session-seg-win {
-    display: none;
-  }
+.chart-tools {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  min-height: 42px;
+  border-top: 1px solid rgba(228, 219, 203, 0.72);
+  border-bottom: 1px solid var(--line);
+  background: rgba(247, 242, 232, 0.42);
+}
+.chart-tools .drawing-bar {
+  order: 1;
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 5px 10px 5px 14px;
+  border: none;
+  background: rgba(250, 247, 241, 0.55);
+}
+.chart-tools .filter-bar {
+  order: 2;
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 5px 12px 5px 6px;
+  border: none;
+  background: transparent;
+}
+.chart-tools .filters-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.chart-tools .filters-left .muted-small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chart-tools .filters-right {
+  flex: none;
 }
 
+/* ------------------------------------------------------------------ */
+/* Responsive layout                                                   */
+/* ------------------------------------------------------------------ */
+
+/* Laptop: trim secondary text, keep one-row toolbar */
 @media (max-width: 1280px) {
-  .session-bar {
-    padding: 7px 12px 8px 14px;
-  }
   .workspace {
-    grid-template-columns: minmax(0, 1fr) 360px;
     gap: 12px;
-    padding: 12px 14px 8px;
+    padding: 10px 14px 7px;
   }
   .topbar {
-    padding: 0 16px;
+    padding: 0 14px;
     gap: 12px;
   }
   .brand-sub {
@@ -5001,11 +5046,13 @@ code {
     grid-template-columns: 1fr 1fr;
   }
   .chart-header {
-    padding: 12px 12px 9px 14px;
+    padding: 9px 12px 7px 14px;
   }
-  .filter-bar {
-    padding: 7px 12px 8px 14px;
-    flex-wrap: wrap;
+  .chart-tools .drawing-bar {
+    padding: 4px 8px 4px 12px;
+  }
+  .chart-tools .drawing-bar-head {
+    display: none;
   }
   .replay-idle-hint,
   .replay-bar-info {
@@ -5020,23 +5067,635 @@ code {
   .instrument-trigger {
     max-width: 170px;
   }
-  .drawing-bar {
-    padding: 5px 10px;
-    gap: 6px 8px;
+}
+
+/* Tablet: drop hints, single scrollable tool row */
+@media (max-width: 1100px) {
+  .top-bars {
+    display: none;
+  }
+  .chart-tools .filters-left {
+    display: none;
+  }
+  .chart-tools .filter-bar {
+    flex: none;
+    padding-left: 6px;
+  }
+  .chart-tools .drawing-bar {
+    flex: 1 1 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .chart-tools .drawing-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .chart-tools .drawing-bar > * {
+    flex: none;
+  }
+  .chart-tools .drawing-bar-tail {
+    margin-left: 0;
+  }
+  .drawing-bar-sep {
+    display: none;
+  }
+  .topbar-center {
+    justify-content: flex-start;
   }
 }
 
-@media (max-height: 760px) {
+@media (max-width: 900px) {
+  .date-chip {
+    display: none;
+  }
+  .replay-bar-info {
+    display: none;
+  }
+  .chart-hint {
+    display: none;
+  }
+}
+
+/* Phone: fluid single-column app, always-visible replay + trade dock */
+@media (max-width: 760px) {
   .topbar {
-    height: 56px;
+    height: 48px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .top-progress {
+    top: 47px;
+  }
+  .brand {
+    gap: 7px;
+  }
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+  }
+  .brand-mark svg {
+    width: 30px;
+    height: 30px;
+  }
+  .brand-text {
+    display: flex;
+  }
+  .brand-name {
+    font-size: 11px;
+    letter-spacing: 0.07em;
+    white-space: nowrap;
+  }
+  .brand-sub {
+    display: none;
+  }
+  .topbar-center {
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  .instrument-trigger {
+    height: 34px;
+    max-width: 138px;
+    padding: 0 8px;
+    gap: 5px;
+  }
+  .instrument-trigger:not(:disabled) {
+    max-width: 138px;
+  }
+  .instrument-tag {
+    display: none;
+  }
+  .topbar-actions {
+    margin-left: auto;
+    gap: 6px;
+  }
+  .topbar-actions .btn-primary {
+    height: 34px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    gap: 4px;
   }
   .workspace {
-    padding-top: 10px;
-    padding-bottom: 6px;
+    padding: 6px 6px 6px;
+    gap: 0;
+  }
+  .chart-card {
+    border-radius: 14px;
   }
   .chart-header {
-    padding-top: 10px;
-    padding-bottom: 8px;
+    padding: 8px 10px 6px;
+    gap: 6px;
+    align-items: flex-start;
+  }
+  .price-head {
+    flex: 1 1 auto;
+  }
+  .price-title-row {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    align-items: center;
+  }
+  .symbol-title {
+    font-size: 19px;
+  }
+  .tf-badge {
+    height: 18px;
+    padding: 0 5px;
+    font-size: 9px;
+  }
+  .symbol-sub {
+    max-width: 118px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10.5px;
+  }
+  .futures-badge {
+    display: none;
+  }
+  .session-pill {
+    height: 18px;
+    padding: 0 6px;
+    font-size: 9.5px;
+  }
+  .price-row {
+    margin-top: 3px;
+    gap: 6px;
+  }
+  .last-price {
+    font-size: 20px;
+  }
+  .day-change {
+    font-size: 11px;
+  }
+  .chart-header-actions {
+    gap: 4px;
+    padding-top: 0;
+  }
+  .chart-header-actions .refresh-inline-btn {
+    display: none;
+  }
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  /* One compact tool row: scrollable drawing tools + layers button */
+  .chart-tools {
+    min-height: 42px;
+  }
+  .chart-tools .drawing-bar {
+    order: 1;
+    padding: 4px 6px 4px 8px;
+    gap: 6px;
+  }
+  .chart-tools .drawing-bar-head,
+  .chart-tools .drawing-bar-tail .drawing-count {
+    display: none;
+  }
+  .drawing-tool-btn {
+    width: 30px;
+    height: 30px;
+  }
+  .drawing-colors {
+    gap: 5px;
+  }
+  .drawing-color {
+    width: 16px;
+    height: 16px;
+  }
+  .drawing-width {
+    width: 28px;
+    height: 28px;
+  }
+  .drawing-clear {
+    height: 28px;
+    padding: 0 8px;
+  }
+  .chart-tools .filter-bar {
+    order: 2;
+    flex: none;
+    padding: 4px 6px 4px 2px;
+    border-left: 1px solid var(--line);
+  }
+  .layers-trigger {
+    height: 32px;
+    padding: 0 7px;
+    gap: 4px;
+  }
+  .layers-pop {
+    width: min(336px, calc(100vw - 16px));
+    max-height: min(60dvh, 480px);
+  }
+  .instrument-pop {
+    position: fixed;
+    top: 52px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: min(68dvh, calc(100dvh - 64px));
+    z-index: 130;
+  }
+  .instrument-pop-head span {
+    display: none;
+  }
+
+  .chart-hint {
+    display: none;
+  }
+
+  /* Replay bar stays compact and inside the window */
+  .replay-bar {
+    flex-wrap: wrap;
+    min-height: 44px;
+    padding: 5px 8px;
+    gap: 5px 6px;
+  }
+  .replay-start {
+    height: 32px;
+    padding: 0 10px;
+  }
+  .replay-bar.replay-active {
+    row-gap: 6px;
+  }
+  .replay-tag {
+    order: 1;
+  }
+  .replay-transport {
+    order: 2;
+  }
+  .replay-exit {
+    order: 3;
+    margin-left: auto;
+    padding: 4px 9px;
+  }
+  .replay-scrub {
+    order: 4;
+    flex: 1 1 120px;
+    min-width: 80px;
+  }
+  .replay-readout {
+    order: 5;
+  }
+  .replay-speed {
+    order: 6;
+  }
+  .replay-pos {
+    padding: 1px 6px;
+  }
+
+  /* Expanded trade panel: tall enough for the position card + action buttons */
+  .tv-body {
+    height: min(45dvh, 292px);
+  }
+  .tv-body-head {
+    padding: 4px 6px 4px 8px;
+    gap: 6px;
+  }
+  .tv-tabs {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tv-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tv-tab {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .tv-head-metrics {
+    display: none;
+  }
+  .tv-collapse-btn {
+    margin-left: auto;
+    padding: 4px 7px;
+  }
+  .tv-tab-body {
+    padding: 6px 8px 8px;
+  }
+  .tv-account-top {
+    flex-direction: column;
+  }
+  .tv-account-hero {
+    min-width: 0;
+  }
+  .tv-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tv-stat-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Positions & pending orders render as compact cards instead of a
+     horizontally scrolling table, so 平仓 / 取消 stay reachable on phones. */
+  .tv-pos-table,
+  .tv-orders-table {
+    min-width: 0;
+  }
+  .tv-pos-table .tv-th,
+  .tv-orders-table .tv-th {
+    display: none;
+  }
+  .tv-pos-table .tv-pos-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 8px 12px;
+    padding: 9px 10px 10px;
+    border-radius: 10px;
+  }
+  .tv-pos-row > span,
+  .tv-order-row > span {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+    font-size: 12px;
+    white-space: normal;
+  }
+  .tv-pos-row > span::before,
+  .tv-order-row > span::before {
+    content: attr(data-label);
+    font-size: 9px;
+    font-weight: 650;
+    letter-spacing: 0.03em;
+    color: var(--muted-2);
+  }
+  .tv-pos-row > span:first-child {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .tv-pos-row > span:first-child::before {
+    flex-basis: 100%;
+  }
+  .tv-pos-row .tv-cell-input {
+    height: 34px;
+    font-size: 16px;
+    text-align: left;
+  }
+  .tv-pos-row > .tv-pnl-cell {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    padding-top: 7px;
+    border-top: 1px dashed var(--line);
+  }
+  .tv-pos-row > .tv-pnl-cell::before {
+    margin-right: auto;
+  }
+  .tv-pos-row > .tv-pos-actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .tv-pos-actions::before {
+    display: none;
+  }
+  .tv-pos-actions .tv-mini-btn {
+    flex: 1;
+    height: 34px;
+    font-size: 12px;
+  }
+  .tv-orders-table .tv-order-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 7px 12px;
+    padding: 9px 10px;
+    border-radius: 10px;
+  }
+  .tv-order-row > .tv-order-name {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    font-size: 12.5px;
+    font-weight: 650;
+  }
+  .tv-order-row > .tv-order-name::before {
+    flex-basis: 100%;
+  }
+  .tv-order-row > .tv-order-actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+  .tv-order-actions::before {
+    display: none;
+  }
+  .tv-order-actions .tv-mini-btn {
+    flex: 1;
+    height: 34px;
+    font-size: 12px;
+  }
+  .tv-history-table {
+    min-width: 640px;
+  }
+
+  /* Ticket: two-row grid, BUY / SELL always visible */
+  .tv-ticket {
+    display: grid;
+    grid-template-columns: auto auto auto minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "info info info info expand"
+      "qty bracket pending sell buy";
+    align-items: center;
+    gap: 6px 5px;
+    min-height: 0;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  }
+  .tv-ticket-right {
+    display: contents;
+  }
+  .tv-strip-left {
+    grid-area: info;
+    gap: 6px;
+    overflow: hidden;
+    font-size: 10.5px;
+  }
+  .tv-strip-hint,
+  .tv-strip-sep,
+  .tv-strip-metric {
+    display: none;
+  }
+  .tv-paper-badge {
+    padding: 2px 6px;
+    font-size: 9.5px;
+  }
+  .tv-strip-pos {
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+  .tv-expand-btn {
+    grid-area: expand;
+    width: 32px;
+    height: 28px;
+    justify-self: end;
+  }
+  .tv-qty {
+    grid-area: qty;
+    height: 36px;
+  }
+  .tv-qty button {
+    width: 20px;
+    font-size: 14px;
+  }
+  .tv-qty input {
+    width: 30px;
+    font-size: 12px;
+  }
+  .tv-qty-unit {
+    display: none;
+  }
+  .tv-ticket-right > .bracket-pill {
+    grid-area: bracket;
+  }
+  .tv-ticket-right > .pending-pill {
+    grid-area: pending;
+  }
+  .tv-ticket-right > .tv-side-btn.sell {
+    grid-area: sell;
+  }
+  .tv-ticket-right > .tv-side-btn.buy {
+    grid-area: buy;
+  }
+  .tv-ticket .tv-pill {
+    height: 36px;
+    padding: 0 6px;
+    font-size: 10px;
+  }
+  .tv-side-btn {
+    min-width: 0;
+    width: 100%;
+    height: 38px;
+    padding: 1px 2px;
+  }
+  .tv-side-btn span {
+    font-size: 8.5px;
+    letter-spacing: 0.06em;
+  }
+  .tv-side-btn b {
+    font-size: 12px;
+  }
+
+  /* Popovers become bottom sheets */
+  .tv-popover,
+  .tv-popover.wide {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    top: auto;
+    width: auto;
+    max-height: min(76dvh, 560px);
+    overflow-y: auto;
+    padding: 12px 12px 14px;
+    border-radius: 14px;
+    z-index: 140;
+    box-shadow: 0 20px 60px rgba(45, 35, 20, 0.28);
+  }
+
+  .chart-footer {
+    min-height: 28px;
+    padding: 4px 10px;
+  }
+  .chart-footer-left {
+    flex-wrap: nowrap;
+    gap: 9px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .chart-footer-left::-webkit-scrollbar {
+    display: none;
+  }
+  .chart-footer-right {
+    display: none;
+  }
+  .app-footer {
+    display: none;
+  }
+  .toast {
+    left: 10px;
+    right: 10px;
+    /* Sit above the two-row trade ticket so BUY / SELL are never covered;
+       z-index stays below the dock so an open trade popover covers the toast. */
+    bottom: calc(132px + env(safe-area-inset-bottom));
+    max-width: none;
+    z-index: 15;
+  }
+  /* Avoid iOS auto-zoom when focusing order inputs. */
+  .instrument-search,
+  .tv-pop-grid input,
+  .tv-qty input,
+  .drawing-text-input {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 420px) {
+  .layers-label {
+    display: none;
+  }
+}
+
+/* Short phones: drop the legend footer so the chart keeps more height when
+   the trade panel is expanded or replay is active. */
+@media (max-width: 760px) and (max-height: 700px) {
+  .chart-footer {
+    display: none;
+  }
+}
+
+/* Very narrow phones */
+@media (max-width: 380px) {
+  .topbar-actions .btn-primary {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .tv-paper-badge {
+    padding: 2px 5px;
+    font-size: 9px;
+  }
+  .tv-ticket {
+    gap: 5px 4px;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  .tv-ticket .tv-pill {
+    padding: 0 5px;
+    font-size: 9.5px;
+  }
+  .tv-qty button {
+    width: 18px;
+  }
+  .tv-qty input {
+    width: 28px;
+  }
+}
+
+/* Short viewports: keep the replay bar + trade ticket in the window */
+@media (max-height: 760px) {
+  .topbar {
+    height: 48px;
+  }
+  .top-progress {
+    top: 47px;
+  }
+  .workspace {
+    padding-top: 8px;
+    padding-bottom: 5px;
+  }
+  .chart-header {
+    padding-top: 7px;
+    padding-bottom: 6px;
   }
   .symbol-title {
     font-size: 21px;
@@ -5048,6 +5707,61 @@ code {
     display: none;
   }
   .app-footer {
-    height: 24px;
+    height: 22px;
+  }
+  .tv-body {
+    height: clamp(132px, 26dvh, 204px);
+  }
+}
+
+@media (max-height: 560px) {
+  .app-footer,
+  .chart-footer {
+    display: none;
+  }
+  .chart-tools {
+    min-height: 38px;
+  }
+  .chart-tools .drawing-bar {
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+  .replay-idle-hint {
+    display: none;
+  }
+  .tv-body {
+    height: min(30dvh, 132px);
+  }
+  .chart-header {
+    padding-top: 5px;
+    padding-bottom: 4px;
+  }
+}
+
+@media (max-height: 460px) {
+  .chart-header {
+    align-items: center;
+    padding: 4px 12px;
+  }
+  .price-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .price-title-row {
+    flex: none;
+  }
+  .price-row {
+    flex: none;
+    margin-top: 0;
+  }
+  .symbol-sub,
+  .futures-badge {
+    display: none;
+  }
+  .tv-body {
+    height: min(26dvh, 108px);
   }
 }

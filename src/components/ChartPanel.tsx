@@ -258,6 +258,10 @@ export default function ChartPanel({
   const datasetKeyRef = useRef<string>("");
   const prevBarsMetaRef = useRef<{ len: number; firstTs: string; replay: boolean } | null>(null);
   const replayRightPadRef = useRef<number>(4);
+  // While a "fit all" view request is settling (e.g. entering the maximized
+  // window on a phone where layout + resize land a few frames later), keep
+  // re-fitting so the full history stays visible after the container resizes.
+  const fitAllUntilRef = useRef<number>(0);
 
   const barsRef = useRef(bars);
   barsRef.current = bars;
@@ -1594,6 +1598,9 @@ export default function ChartPanel({
       const h = containerRef.current.clientHeight;
       if (w > 0 && h > 0) {
         chart.applyOptions({ width: w, height: h });
+        if (performance.now() < fitAllUntilRef.current) {
+          chart.timeScale().fitContent();
+        }
         scheduleOverlay();
       }
     });
@@ -1723,13 +1730,24 @@ export default function ChartPanel({
     const chart = chartRef.current;
     if (!chart || bars.length === 0) return;
     if (viewRequest.mode === "all") {
-      chart.timeScale().fitContent();
-      // After a maximize/layout change the container width may settle one
-      // frame later; fit again so all K-lines truly span the full window.
-      requestAnimationFrame(() => {
-        chart.timeScale().fitContent();
+      const fit = () => {
+        const c = chartRef.current;
+        if (!c) return;
+        c.timeScale().fitContent();
         scheduleOverlay();
-      });
+      };
+      fitAllUntilRef.current = performance.now() + 1200;
+      fit();
+      // After a maximize/layout change the container size may settle a few
+      // frames later; fit again so all K-lines truly span the full window.
+      const raf = requestAnimationFrame(fit);
+      const t1 = window.setTimeout(fit, 120);
+      const t2 = window.setTimeout(fit, 360);
+      return () => {
+        cancelAnimationFrame(raf);
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+      };
     } else {
       const from = Math.max(0, bars.length - 112);
       chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 3 });

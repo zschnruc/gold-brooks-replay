@@ -58,7 +58,7 @@ export default function LayersMenu({ value, onChange }: Props) {
         title="选择图表上各类标记的显示与隐藏"
       >
         <LayersIcon size={14} />
-        显示
+        <span className="layers-label">显示</span>
         <span className="layers-count" aria-label={`已显示 ${onKeys.length} / ${allKeys.length} 类标记`}>
           {onKeys.length}/{allKeys.length}
         </span>
