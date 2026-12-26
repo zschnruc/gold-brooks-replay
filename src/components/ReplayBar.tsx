@@ -1,11 +1,4 @@
-import {
-  PauseIcon,
-  PlayIcon,
-  SkipBackIcon,
-  SkipForwardIcon,
-  StepBackIcon,
-  StepForwardIcon,
-} from "./Icons";
+import { PauseIcon, PlayIcon, StepBackIcon, StepForwardIcon } from "./Icons";
 import { fmtClock, fmtPercent, fmtPrice, fmtShort } from "../lib/format";
 import type { Bar } from "../types";
 
@@ -81,9 +74,6 @@ export default function ReplayBar({
         <i /> 回放中
       </span>
       <div className="replay-transport" role="group" aria-label="回放控制">
-        <button type="button" className="replay-btn" onClick={() => onSeek(0)} disabled={index <= 0} title="回到第一根">
-          <SkipBackIcon size={14} />
-        </button>
         <button type="button" className="replay-btn" onClick={() => onStep(-1)} disabled={index <= 0} title="上一根（←）">
           <StepBackIcon size={14} />
         </button>
@@ -97,9 +87,6 @@ export default function ReplayBar({
         </button>
         <button type="button" className="replay-btn" onClick={() => onStep(1)} disabled={atEnd} title="下一根（→）">
           <StepForwardIcon size={14} />
-        </button>
-        <button type="button" className="replay-btn" onClick={() => onSeek(total - 1)} disabled={atEnd} title="跳到最后一根">
-          <SkipForwardIcon size={14} />
         </button>
       </div>
 
