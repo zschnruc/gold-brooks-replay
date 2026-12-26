@@ -1,8 +1,8 @@
 # Gold Brooks · 回放与模拟交易（单文件版）
 
-把 **TradingVue 5 分钟 K 线 + 逐根回放 + 模拟交易 + 手动画线** 打包进**一个 HTML 文件**的轻量交易训练工具。双击用 Chrome / Edge 打开即可使用，不需要后端、不需要联网服务、不依赖其他文件。
+把 **5 分钟 K 线 + 逐根回放 + 模拟交易 + 手动画线** 打包进**一个 HTML 文件**的轻量交易训练工具，覆盖现货黄金、中国期货与 A 股。双击用 Chrome / Edge 打开即可使用，不需要后端、不需要联网服务、不依赖其他文件。
 
-直接下载 / 打开仓库根目录的 **[`gold-brooks-replay.html`](./gold-brooks-replay.html)**（约 528 KB，React、Lightweight Charts、JS、CSS 全部内联）。
+直接下载 / 打开仓库根目录的 **[`gold-brooks-replay.html`](./gold-brooks-replay.html)**（React、Lightweight Charts、JS、CSS 全部内联）。
 
 在线版（GitHub Pages，内容与 `gold-brooks-replay.html` 完全一致）：**https://zschnruc.github.io/gold-brooks-replay/**
 
@@ -10,18 +10,19 @@
 
 ## 数据来源
 
-- 打开页面或点击「刷新 K 线」时，浏览器**直连 TradingVue** 公共接口：
-  `https://mkt.tradingvue.com/v1/{X|shfe|dce|zce}/other/spechisperiodkline?period=5&begin=-1500&select=date,open,high,low,close,volume,tradeDay&type=min&exempt=0&dtbeocflag=open`
-  一次拉取最近约 1500 根 5 分钟 K 线，只保存在页面内存（不在本地落地 K 线），刷新即重新拉取。
-- 内嵌 TradingVue 覆盖的 **71 个品种**：
-  - 现货黄金 `XAUUSD`（`X:GOLD`，雅典墙钟转北京时间）
-  - 上期所 20 / 大商所 23 / 郑商所 27 个主连（`shfe:au666`、`dce:m666`、`zce:SA666` 等，北京时间）
-- 品种菜单支持搜索，也支持直接输入具体月份合约（如 `RB2705`、`SA2705`、`SA705`，按与工作台相同的规则映射到 `rb2705` / `SA2705`）。
-- TradingVue 不提供的 9 个品种（上期能源、中金所，如 `SC0`、`IF0`）不在本版本内。网络不可达或接口异常时会报错并提供「重试抓取」，不会自动回退其他数据源。
+- 现货黄金与中国期货使用 **TradingVue** 公共接口；A 股使用 **腾讯证券** 公共行情接口，均由浏览器直连：
+  - TradingVue：`https://mkt.tradingvue.com/v1/{X|shfe|dce|zce}/other/spechisperiodkline?...`，一次拉取最近约 1500 根 5 分钟 K 线。
+  - 腾讯证券：`https://ifzq.gtimg.cn/appstock/app/kline/mkline?param={市场代码},m5,,320&_var=...`，通过脚本方式加载最近 320 根 5 分钟 K 线，适配纯静态页面与 `file://` 打开方式。
+  - K 线只保存在页面内存（不在本地落地），刷新即重新拉取。
+- 内嵌 TradingVue 覆盖的 **71 个品种**：现货黄金 `XAUUSD`（雅典墙钟转北京时间），以及上期所 / 大商所 / 郑商所主连（北京时间）。
+- 内嵌 **20 个常用 A 股快捷标的**，同时支持直接输入沪市、深市、北交所六位股票代码，也接受 `SH600519`、`SZ300750`、`BJ430047` 前缀格式。
+- A 股模拟账户使用人民币，数量单位为股；当前撮合仍采用训练用统一规则，未模拟 T+1、100 股整手、涨跌停与真实做空限制。
+- 品种菜单支持搜索，也支持直接输入具体期货月份合约（如 `RB2705`、`SA2705`、`SA705`）。
+- TradingVue 不提供的 9 个期货品种（上期能源、中金所，如 `SC0`、`IF0`）不在本版本内。网络不可达或接口异常时会报错并提供「重试抓取」，不会自动回退其他数据源。
 
 ## 功能
 
-- **K 线回放**：点击任意 K 线选起点，逐根 `←/→/空格` 回放，0.5×–8× 调速，`Esc` 退出；**进入回放时默认暂停在起点，不自动播放**，由用户点 ▶ 或按 `→` 手动开始；回放进行中需先退出才能重新选择起点（防误触）；上一根 / 播放 / 下一根按钮加大（手机端 40–44px 触控尺寸），手机端回放条分两行——第一行步进按钮靠左、「退出」独立靠最右，第二行位置 / 进度条 / 速度，避免误触退出；无未来函数（只绘制回放游标之前的数据）。
+- **K 线回放**：点击任意 K 线选起点，逐根 `←/→/空格` 回放；「随机回放」会从所有仍有后续行情的 K 线中均匀随机选一根作为起点（不排除最后一根的单根数据除外）；0.5×–8× 调速，`Esc` 退出；**进入回放时默认暂停在起点，不自动播放**，由用户点 ▶ 或按 `→` 手动开始；回放进行中需先退出才能重新选择起点（防误触）；上一根 / 播放 / 下一根按钮加大（手机端 40–44px 触控尺寸），手机端回放条分两行——第一行步进按钮靠左、「退出」独立靠最右，第二行位置 / 进度条 / 速度，避免误触退出；无未来函数（只绘制回放游标之前的数据）。
 - **模拟交易**（与工作台同一套撮合引擎）：初始资金 100,000、杠杆 1:100；市价 / 限价 / 止损挂单、括号止损止盈、加仓 / 平半 / 反手 / 全部平仓、可拖动图表价位线；持仓 / 订单 / 账户 / 统计面板与 CSV 导出；黄金按 **美元 / 盎司**，国内期货按 **人民币 / 手**；交易命令按品种隔离保存。
   - **一键平仓**：持仓时在底部票条（始终可见，无需展开面板）持仓胶囊旁出现「一键平仓」按钮，点击即按当前回放 K 线收盘价一次平掉全部持仓，挂单保留。
   - **统计清零**：统计标签页「已平仓记录」右侧的「统计清零」会清空已平仓记录、成交标记、盈亏 / 胜率 / 回撤等统计并把已实现盈亏与余额恢复为初始资金；当前持仓与挂单保留（如需连持仓也清空请用账户标签页的「重置模拟账户」）。清零以一条可回放的 `reset_stats` 命令记录，把回放游标拖回清零之前仍可看到当时的历史统计。
@@ -51,7 +52,7 @@
 
 ```bash
 npm ci               # 安装依赖
-npm test             # 运行前端逻辑与布局单测（68 项：数据层 10 + 回放模拟交易 23 + 一键平仓 / 统计清零 5 + 画线数据模型 8 + 时段色带 7 + 响应式布局 6 + 选中高亮 3 + 手动回放 3 + 价格轴缩放 3）
+npm test             # 运行前端逻辑与布局单测（80 项，含 A 股数据、账户规则与随机回放测试）
 npm run build        # tsc --noEmit + vite 构建 + 内联，输出 ./gold-brooks-replay.html
 npm run dev          # 本地开发预览（Vite）
 npm run deploy       # 重新构建单文件并把 gold-brooks-replay.html 推到 gh-pages 发布页
@@ -71,8 +72,11 @@ src/
   standalone/
     main.tsx                   入口
     StandaloneApp.tsx          单文件版界面（品种 / 刷新 / 回放 / 交易 / 画线 / 最大化）
+    marketData.ts              统一品种解析、数据源路由与页面元信息
     tvData.ts                  直连 TradingVue 抓取与解析、北京时间、时段分类、EMA/ATR、合约映射
     catalog.ts                 内嵌 71 个 TradingVue 品种目录
+    aShareCatalog.ts           常用 A 股目录与沪深北代码映射
+    tencentData.ts             腾讯 A 股 5 分钟 K 线脚本加载与解析
   components/                  ChartPanel / ReplayBar / TradeDock / DrawingToolbar / LayersMenu / InstrumentMenu / Icons
   lib/                         replayTrading（撮合引擎）/ chartDrawings / chartLayers / sessionBands（日盘夜盘、亚欧美盘分组）/ chartZoom（价格轴缩放）/ format / instruments
   types.ts  styles.css

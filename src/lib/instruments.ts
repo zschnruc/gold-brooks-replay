@@ -8,14 +8,16 @@ export const INSTRUMENT_STORAGE_KEY = "gold-pa-instrument-v1";
 export const DEFAULT_INSTRUMENT = "XAUUSD";
 
 const CUSTOM_FUTURES_RE = /^(?:[A-Z]{1,3}0|[A-Z]{1,2}\d{3,4})$/;
+const A_SHARE_RE = /^(?:(?:SH|SZ|BJ)?\d{6})$/;
 
 export function normalizeSymbolInput(raw: string): string {
   return String(raw || "").trim().toUpperCase();
 }
 
-/** Custom futures contract code accepted by the backend (e.g. RB2605 or ZN0). */
+/** Custom futures contract or SH / SZ / BJ stock code. */
 export function isValidCustomSymbol(raw: string): boolean {
-  return CUSTOM_FUTURES_RE.test(normalizeSymbolInput(raw));
+  const symbol = normalizeSymbolInput(raw);
+  return CUSTOM_FUTURES_RE.test(symbol) || A_SHARE_RE.test(symbol);
 }
 
 export function loadStoredInstrument(): string {

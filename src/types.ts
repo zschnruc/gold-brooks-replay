@@ -17,6 +17,7 @@ export interface InstrumentInfo {
   tick_size: number;
   sina_symbol?: string;
   eastmoney_secid?: string;
+  tencent_symbol?: string;
   tradingvue_exchange?: string;
   tradingvue_symbol?: string;
   custom?: boolean;

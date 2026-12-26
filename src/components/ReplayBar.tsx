@@ -14,6 +14,7 @@ interface Props {
   prevBar: Bar | null;
   clickedBar: Bar | null;
   onStart: () => void;
+  onStartRandom: () => void;
   onStartFromBar: () => void;
   onExit: () => void;
   onTogglePlay: () => void;
@@ -32,6 +33,7 @@ export default function ReplayBar({
   prevBar,
   clickedBar,
   onStart,
+  onStartRandom,
   onStartFromBar,
   onExit,
   onTogglePlay,
@@ -44,6 +46,19 @@ export default function ReplayBar({
       <div className="replay-bar replay-idle">
         <button type="button" className="replay-start" onClick={onStart} disabled={total === 0} title="从第一根 K 线开始逐根回放">
           <PlayIcon size={13} /> 逐根回放
+        </button>
+        <button
+          type="button"
+          className="replay-start replay-random"
+          onClick={onStartRandom}
+          disabled={total < 2}
+          title="随机选择一根有后续行情的 K 线，从该根暂停回放"
+          aria-label="随机选择 K 线回放"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+          </svg>
+          随机回放
         </button>
         {clickedBar && (
           <button

@@ -1,0 +1,155 @@
+import type { InstrumentInfo } from "../types";
+import { formatBeijingKey, rawBeijingKey, rowsToBars, type FetchTvBarsOptions, type FetchTvBarsResult, type TvKlineRow } from "./tvData.ts";
+
+export const TENCENT_API_HOST = "ifzq.gtimg.cn";
+export const TENCENT_KLINE_PATH = "/appstock/app/kline/mkline";
+
+export interface TencentParseResult {
+  rows: TvKlineRow[];
+  received: number;
+  skipped: number;
+  futureSkipped: number;
+  duplicates: number;
+  total: number | null;
+  code: string | null;
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+export function tencentSymbolFor(inst: Pick<InstrumentInfo, "symbol" | "eastmoney_secid" | "tencent_symbol">): string {
+  if (inst.tencent_symbol) return inst.tencent_symbol;
+  const secid = String(inst.eastmoney_secid || "");
+  const code = secid.slice(2) || inst.symbol;
+  return `${secid.startsWith("1.") ? "sh" : /^(?:4|8|9)/.test(code) ? "bj" : "sz"}${code}`;
+}
+
+export function tencentUrl(inst: Pick<InstrumentInfo, "symbol" | "eastmoney_secid" | "tencent_symbol">, limit = 1500, callback = "m5_data"): string {
+  const symbol = tencentSymbolFor(inst);
+  if (!/^(?:sh|sz|bj)\d{6}$/.test(symbol)) throw new Error("该股票未配置腾讯行情代码");
+  return `https://${TENCENT_API_HOST}${TENCENT_KLINE_PATH}?param=${symbol},m5,,${Math.max(5, Math.floor(limit))}&_var=${encodeURIComponent(callback)}`;
+}
+
+/** Strip the `_var=...` JavaScript wrapper returned by Tencent's script endpoint. */
+export function unwrapTencentPayload(text: string): unknown {
+  const trimmed = text.trim().replace(/;$/, "");
+  const eq = trimmed.indexOf("=");
+  if (eq <= 0) throw new Error("腾讯行情返回内容不是合法 JSONP");
+  return JSON.parse(trimmed.slice(eq + 1));
+}
+
+/** Tencent m5 rows: YYYYMMDDHHMM, open, close, high, low, volume (lots). */
+export function parseTencentPayload(payload: unknown, symbol: string, nowMs = Date.now()): TencentParseResult {
+  if (!payload || typeof payload !== "object") throw new Error("腾讯行情返回内容不是 JSON 对象");
+  const body = payload as Record<string, unknown>;
+  if (body.code !== 0 && body.code !== "0") throw new Error(`腾讯行情接口返回错误 code=${String(body.code)}`);
+  const root = body.data;
+  const stock = root && typeof root === "object" ? (root as Record<string, unknown>)[symbol] : null;
+  if (!stock || typeof stock !== "object") throw new Error("腾讯行情未返回该股票的数据，请检查股票代码");
+  const klines = (stock as Record<string, unknown>).m5;
+  if (!Array.isArray(klines) || !klines.length) throw new Error("腾讯行情未返回 5 分钟 K 线（m5 为空）");
+  const latestAllowed = formatBeijingKey(nowMs + 15 * 60000);
+  const byTime = new Map<string, TvKlineRow>();
+  let skipped = 0;
+  let futureSkipped = 0;
+  let duplicates = 0;
+  for (const item of klines) {
+    if (!Array.isArray(item) || item.length < 6) {
+      skipped += 1;
+      continue;
+    }
+    const time = rawBeijingKey(item[0]);
+    if (!time) {
+      skipped += 1;
+      continue;
+    }
+    if (time > latestAllowed) {
+      futureSkipped += 1;
+      continue;
+    }
+    const open = Number(item[1]);
+    const close = Number(item[2]);
+    const high = Number(item[3]);
+    const low = Number(item[4]);
+    const volume = Number(item[5]);
+    if (![open, high, low, close].every((v) => Number.isFinite(v) && v > 0) || !Number.isFinite(volume) || volume < 0 || low > Math.min(open, close) || high < Math.max(open, close) || low > high) {
+      skipped += 1;
+      continue;
+    }
+    if (byTime.has(time)) duplicates += 1;
+    byTime.set(time, { time, open: round2(open), high: round2(high), low: round2(low), close: round2(close), volume: round2(volume * 100) });
+  }
+  const rows = Array.from(byTime.keys()).sort().map((key) => byTime.get(key)!);
+  if (!rows.length) throw new Error("腾讯行情 5 分钟 K 线字段解析失败");
+  return { rows, received: klines.length, skipped, futureSkipped, duplicates, total: null, code: symbol.slice(2) };
+}
+
+function loadTencentScript(url: string, callback: string, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    let timer = 0;
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      delete (window as unknown as Record<string, unknown>)[callback];
+      script.remove();
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new Error("请求已取消"));
+    };
+    script.onload = () => {
+      const payload = (window as unknown as Record<string, unknown>)[callback];
+      cleanup();
+      if (payload === undefined) reject(new Error("腾讯行情脚本未返回数据"));
+      else resolve(payload);
+    };
+    script.onerror = () => {
+      cleanup();
+      reject(new Error("无法连接腾讯 A 股行情接口"));
+    };
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    timer = window.setTimeout(() => {
+      cleanup();
+      reject(new Error(`腾讯行情请求超时（${Math.round(timeoutMs / 1000)} 秒）`));
+    }, timeoutMs);
+    script.src = url;
+    document.head.appendChild(script);
+  });
+}
+
+function resultFromPayload(payload: unknown, inst: InstrumentInfo, nowMs: number): FetchTvBarsResult {
+  const symbol = tencentSymbolFor(inst);
+  const parsed = parseTencentPayload(payload, symbol, nowMs);
+  return {
+    bars: rowsToBars(parsed.rows, { athensGold: false, nowMs }),
+    rows: parsed.rows,
+    meta: {
+      endpoint: symbol,
+      code: parsed.code ?? inst.symbol,
+      total: parsed.total,
+      received: parsed.received,
+      skipped: parsed.skipped,
+      futureSkipped: parsed.futureSkipped,
+      duplicates: parsed.duplicates,
+      fetchedAt: new Date(nowMs).toISOString(),
+      fetchedMs: nowMs,
+    },
+  };
+}
+
+export async function fetchTencentBars(inst: InstrumentInfo, opts: FetchTvBarsOptions = {}): Promise<FetchTvBarsResult> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const timeoutMs = opts.timeoutMs ?? 15000;
+  if (!opts.fetchImpl) {
+    const callback = `__goldReplayTencent${Date.now()}${Math.random().toString(36).slice(2)}`;
+    const payload = await loadTencentScript(tencentUrl(inst, opts.limit ?? 1500, callback), callback, timeoutMs, opts.signal);
+    return resultFromPayload(payload, inst, nowMs);
+  }
+  const url = tencentUrl(inst, opts.limit ?? 1500);
+  const res = await opts.fetchImpl(url, { method: "GET", mode: "cors", cache: "no-store", signal: opts.signal });
+  if (!res.ok) throw new Error(`腾讯行情接口 HTTP ${res.status}`);
+  return resultFromPayload(unwrapTencentPayload(await res.text()), inst, nowMs);
+}

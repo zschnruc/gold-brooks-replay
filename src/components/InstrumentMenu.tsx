@@ -94,12 +94,13 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={busy}
-        title="切换行情品种：现货黄金 XAUUSD 或中国期货 5 分钟 K 线"
+        title="切换行情品种：现货黄金、中国期货或 A 股 5 分钟 K 线"
       >
         <span className="instrument-trigger-icon"><MarketIcon /></span>
         <b>{value}</b>
         <span className="instrument-trigger-name">{current?.name ?? "选择品种"}</span>
         {current?.market === "cn_futures" && <span className="instrument-tag">期货</span>}
+        {current?.market === "a_share" && <span className="instrument-tag">A 股</span>}
         <ChevronDownIcon size={12} className={`range-chev ${open ? "open" : ""}`} />
       </button>
       {open && (
@@ -118,14 +119,14 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
               onKeyDown={(e) => {
                 if (e.key === "Enter" && customCode) pick(customCode);
               }}
-              placeholder="搜索代码或名称：AU0 / 螺纹钢 / RB2705"
-              aria-label="搜索期货品种或合约代码"
+              placeholder="搜索：600519 / 宁德时代 / RB2705"
+              aria-label="搜索股票、期货品种或合约代码"
               spellCheck={false}
             />
           </div>
           <div className="instrument-list">
             {groups.length === 0 && !customCode && (
-              <div className="instrument-empty">没有匹配的品种；可直接输入期货合约代码（如 RB2705）</div>
+              <div className="instrument-empty">没有匹配的品种；可输入 A 股代码（如 600519）或期货合约（如 RB2705）</div>
             )}
             {groups.map((group) => (
               <div className="instrument-group" key={group.title}>
@@ -142,7 +143,7 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
                     >
                       <span className="instrument-item-code">{item.symbol}</span>
                       <span className="instrument-item-name">{item.name}</span>
-                      {item.market === "cn_futures" && (
+                      {(item.market === "cn_futures" || item.market === "a_share") && (
                         <span className="instrument-item-meta">{item.exchange}</span>
                       )}
                       {active && <span className="instrument-item-check"><CheckIcon size={12} /></span>}
@@ -153,10 +154,12 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
             ))}
             {customCode && (
               <div className="instrument-group">
-                <div className="instrument-group-title">自定义合约</div>
+                <div className="instrument-group-title">{/^(?:(?:SH|SZ|BJ)?\d{6})$/.test(customCode) ? "A 股股票" : "自定义合约"}</div>
                 <button type="button" className="instrument-item custom" onClick={() => pick(customCode)}>
                   <span className="instrument-item-code">{customCode}</span>
-                  <span className="instrument-item-name">自定义期货合约（自动匹配行情源）</span>
+                  <span className="instrument-item-name">
+                    {/^(?:(?:SH|SZ|BJ)?\d{6})$/.test(customCode) ? "A 股股票（腾讯行情）" : "自定义期货合约（自动匹配行情源）"}
+                  </span>
                 </button>
               </div>
             )}

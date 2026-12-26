@@ -15,6 +15,7 @@ import {
   type DrawingTool,
 } from "../lib/chartDrawings";
 import { loadChartLayers, saveChartLayers, type ChartLayers } from "../lib/chartLayers";
+import { randomReplayIndex } from "../lib/replayRandom";
 import { fmtPercent, fmtPrice, fmtShort, goldSessionCN } from "../lib/format";
 import {
   evaluateTrading,
@@ -33,14 +34,16 @@ import {
 } from "../lib/replayTrading";
 import type { Bar, InstrumentInfo } from "../types";
 import {
-  TV_FULL_BARS,
-  TV_INSTRUMENTS,
-  fetchTradingVueBars,
+  marketBarLimit,
+  STANDALONE_INSTRUMENTS,
+  dataEndpoint,
+  dataSourceLabel,
+  fetchInstrumentBars,
   initialSymbol,
-  resolveTvInstrument,
+  resolveInstrument,
   saveStoredSymbol,
-  type FetchTvBarsResult,
-} from "./tvData";
+  type MarketDataResult,
+} from "./marketData";
 
 type Toast = { type: "success" | "error" | "info"; message: string } | null;
 
@@ -51,10 +54,10 @@ function errText(e: unknown): string {
 
 export default function StandaloneApp() {
   const [symbol, setSymbol] = useState<string>(() => initialSymbol());
-  const inst = useMemo<InstrumentInfo>(() => resolveTvInstrument(symbol) ?? TV_INSTRUMENTS[0], [symbol]);
+  const inst = useMemo<InstrumentInfo>(() => resolveInstrument(symbol) ?? STANDALONE_INSTRUMENTS[0], [symbol]);
 
   const [bars, setBars] = useState<Bar[]>([]);
-  const [meta, setMeta] = useState<FetchTvBarsResult["meta"] | null>(null);
+  const [meta, setMeta] = useState<MarketDataResult["meta"] | null>(null);
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,14 +93,14 @@ export default function StandaloneApp() {
     [showToast]
   );
 
-  /* ---------------- Data: direct TradingVue pull ---------------- */
+  /* ---------------- Data: direct provider pull ---------------- */
 
   const fetchFor = useCallback(async (target: InstrumentInfo) => {
     const seq = ++requestSeq.current;
     setFetching(true);
     setError(null);
     try {
-      const res = await fetchTradingVueBars(target);
+      const res = await fetchInstrumentBars(target);
       if (requestSeq.current !== seq) return;
       setBars(res.bars);
       setMeta(res.meta);
@@ -167,7 +170,7 @@ export default function StandaloneApp() {
 
   const selectInstrument = useCallback(
     (raw: string) => {
-      const target = resolveTvInstrument(raw);
+      const target = resolveInstrument(raw);
       if (!target || target.symbol === symbol) return;
       // Save current symbol's state before switching so trades/drawings never leak across instruments.
       saveTradeCommands(tradeCommands, symbol);
@@ -253,6 +256,19 @@ export default function StandaloneApp() {
     setClickedBar(null);
     setActiveTool("cursor");
   }, [bars.length]);
+
+  /** Random historical start with at least one unseen future bar; always opens paused. */
+  const startRandomReplay = useCallback(() => {
+    const idx = randomReplayIndex(bars.length);
+    if (idx === null) return;
+    const picked = bars[idx];
+    setReplayIndex(idx);
+    setReplayPlaying(false);
+    setReplayActive(true);
+    setClickedBar(picked);
+    setActiveTool("cursor");
+    showToast({ type: "info", message: `已随机选择 ${fmtShort(picked.ts)}，后续还有 ${bars.length - idx - 1} 根 K 线` });
+  }, [bars, showToast]);
 
   /** Click any candle to keep earlier bars and replay from there; while replay
    *  is active a click only selects the bar — exit first to re-pick a start (prevents mis-taps).
@@ -558,19 +574,19 @@ export default function StandaloneApp() {
           </div>
           <div className="brand-text">
             <div className="brand-name">GOLD PA · 回放模拟</div>
-            <div className="brand-sub">TradingVue 5 分钟 · 回放 / 模拟交易 / 画线（单文件版）</div>
+            <div className="brand-sub">5 分钟 · 黄金 / 期货 / A 股 · 回放 / 模拟交易 / 画线</div>
           </div>
         </div>
 
         <div className="topbar-center">
           <InstrumentMenu
             value={symbol}
-            instruments={TV_INSTRUMENTS}
+            instruments={STANDALONE_INSTRUMENTS}
             activeInfo={inst}
             busy={loading || fetching}
             onSelect={selectInstrument}
-            headSub="TradingVue 品种 · 5 分钟 K 线直连"
-            footNote="数据直连 TradingVue 公共行情（X:GOLD / shfe / dce / zce 主连），仅在打开页面或点击刷新时拉取，不做本地累积"
+            headSub="黄金 / 期货 / A 股 · 5 分钟 K 线直连"
+            footNote="黄金与期货：TradingVue；A 股：腾讯 5 分钟行情。支持输入沪深北六位股票代码，仅在打开页面或刷新时拉取"
           />
           {hasData && meta ? (
             <>
@@ -579,11 +595,11 @@ export default function StandaloneApp() {
                 <b>{lastBar!.session_date}</b>
                 <span className="date-range">最近 {bars.length} 根 5 分钟</span>
               </div>
-              <span className="top-bars">TradingVue {meta.endpoint}</span>
+              <span className="top-bars">{dataSourceLabel(inst)} {meta.endpoint}</span>
             </>
           ) : (
             <span className="top-empty-hint">
-              {loading ? "正在拉取 TradingVue 5 分钟 K 线…" : `等待数据 · ${symbol} · 5 分钟`}
+              {loading ? `正在拉取${dataSourceLabel(inst)} 5 分钟 K 线…` : `等待数据 · ${symbol} · 5 分钟`}
             </span>
           )}
         </div>
@@ -594,7 +610,7 @@ export default function StandaloneApp() {
             className="btn btn-primary"
             onClick={handleFetch}
             disabled={fetching || loading}
-            title="重新从 TradingVue 拉取最新的 5 分钟 K 线（约 1500 根，覆盖最近 5 个交易日）"
+            title={`重新从${dataSourceLabel(inst)}拉取最新的 5 分钟 K 线（约 ${marketBarLimit(inst)} 根）`}
           >
             <RefreshIcon size={15} className={fetching ? "spin" : ""} />
             {fetching ? "拉取中…" : "刷新 K 线"}
@@ -624,8 +640,8 @@ export default function StandaloneApp() {
             <div className="loading-state">
               <div className="loader" />
               <div>
-                <b>正在从 TradingVue 拉取 {symbol} 5 分钟 K 线</b>
-                <p>{inst.name} · {inst.tradingvue_exchange}:{inst.tradingvue_symbol} · 约 1500 根</p>
+                <b>正在从{dataSourceLabel(inst)}拉取 {symbol} 5 分钟 K 线</b>
+                <p>{inst.name} · {dataEndpoint(inst)} · 约 {marketBarLimit(inst)} 根</p>
               </div>
             </div>
           ) : !bars.length ? (
@@ -634,7 +650,7 @@ export default function StandaloneApp() {
               <div>
                 <b>暂时没有 K 线数据</b>
                 <p>
-                  无法从 TradingVue 获取 {symbol}（{inst.tradingvue_exchange}:{inst.tradingvue_symbol}）的 5 分钟 K 线。
+                  无法从{dataSourceLabel(inst)}获取 {symbol}（{dataEndpoint(inst)}）的 5 分钟 K 线。
                 </p>
                 {error && <p style={{ color: "var(--bull)" }}>{error}</p>}
                 <button type="button" className="btn btn-primary btn-sm" onClick={handleFetch} disabled={fetching}>
@@ -651,12 +667,10 @@ export default function StandaloneApp() {
                     <span className="tf-badge">5M</span>
                     <span className="symbol-sub">
                       {inst.name}
-                      {inst.market === "cn_futures" && inst.exchange ? ` · ${inst.exchange}` : ""}
+                      {(inst.market === "cn_futures" || inst.market === "a_share") && inst.exchange ? ` · ${inst.exchange}` : ""}
                     </span>
-                    {inst.market === "cn_futures" && (
-                      <span className="futures-badge">
-                        {inst.provider === "tradingvue_futures" ? "TradingVue 期货" : "TradingVue"}
-                      </span>
+                    {(inst.market === "cn_futures" || inst.market === "a_share") && (
+                      <span className="futures-badge">{dataSourceLabel(inst)}</span>
                     )}
                     {lastBar?.gold_session && (
                       <span
@@ -675,8 +689,8 @@ export default function StandaloneApp() {
                     </span>
                   </div>
                   <div className="price-meta">
-                    TradingVue {inst.tradingvue_exchange}:{inst.tradingvue_symbol} · 最新 {fmtShort(lastBar!.ts)} ·{" "}
-                    {bars.length} 根 5M{bars.length >= TV_FULL_BARS ? `（上限 ${TV_FULL_BARS} 根）` : ""}
+                    {dataSourceLabel(inst)} {dataEndpoint(inst)} · 最新 {fmtShort(lastBar!.ts)} ·{" "}
+                    {bars.length} 根 5M{bars.length >= marketBarLimit(inst) ? `（上限 ${marketBarLimit(inst)} 根）` : ""}
                     {meta?.skipped ? ` · 剔除异常 ${meta.skipped} 根` : ""}
                   </div>
                 </div>
@@ -686,7 +700,7 @@ export default function StandaloneApp() {
                     className="btn btn-ghost btn-sm refresh-inline-btn"
                     onClick={handleFetch}
                     disabled={fetching}
-                    title="重新从 TradingVue 拉取 5 分钟 K 线"
+                    title={`重新从${dataSourceLabel(inst)}拉取 5 分钟 K 线`}
                   >
                     <RefreshIcon size={14} className={fetching ? "spin" : ""} />
                     {fetching ? "刷新中…" : "手动刷新"}
@@ -786,6 +800,7 @@ export default function StandaloneApp() {
                 prevBar={replayBars.length > 1 ? replayBars[replayBars.length - 2] : null}
                 clickedBar={clickedBar}
                 onStart={startReplay}
+                onStartRandom={startRandomReplay}
                 onStartFromBar={startReplayFromClicked}
                 onExit={exitReplay}
                 onTogglePlay={toggleReplayPlay}
@@ -842,11 +857,13 @@ export default function StandaloneApp() {
                     ) : (
                       <>
                         <span className="legend-item">
-                          <i className="legend-swatch tone-day" /> 日盘
+                          <i className="legend-swatch tone-day" /> {inst.market === "a_share" ? "A 股交易时段" : "日盘"}
                         </span>
-                        <span className="legend-item">
-                          <i className="legend-swatch tone-night" /> 夜盘
-                        </span>
+                        {inst.market === "cn_futures" && (
+                          <span className="legend-item">
+                            <i className="legend-swatch tone-night" /> 夜盘
+                          </span>
+                        )}
                       </>
                     ))}
                   {chartLayers.sessions && (
@@ -884,8 +901,8 @@ export default function StandaloneApp() {
         <span className="footer-warning">仅供学习与复盘，不构成投资建议</span>
         <span className="footer-meta">
           {hasData && meta
-            ? `TradingVue ${meta.endpoint} · 拉取于 ${fmtShort(new Date(meta.fetchedMs).toISOString())} · 模拟交易与画线保存在本机浏览器`
-            : "TradingVue 5 分钟 K 线 · 单文件离线可打开，数据需联网拉取"}
+            ? `${dataSourceLabel(inst)} ${meta.endpoint} · 拉取于 ${fmtShort(new Date(meta.fetchedMs).toISOString())} · 模拟交易与画线保存在本机浏览器`
+            : "TradingVue / 东方财富 5 分钟 K 线 · 单文件离线可打开，数据需联网拉取"}
         </span>
         <span className="footer-right">Gold Brooks Replay · 单文件版 v1.0.0</span>
       </footer>

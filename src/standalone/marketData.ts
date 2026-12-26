@@ -1,0 +1,51 @@
+import type { InstrumentInfo } from "../types";
+import { A_SHARE_INSTRUMENTS, resolveAShareInstrument } from "./aShareCatalog.ts";
+import { fetchTencentBars, tencentSymbolFor } from "./tencentData.ts";
+import {
+  TV_FULL_BARS,
+  TV_INSTRUMENTS,
+  fetchTradingVueBars,
+  initialSymbol as initialTvSymbol,
+  resolveTvInstrument,
+  saveStoredSymbol,
+  type FetchTvBarsResult,
+} from "./tvData.ts";
+
+export { TV_FULL_BARS, saveStoredSymbol };
+export type MarketDataResult = FetchTvBarsResult;
+
+export const STANDALONE_INSTRUMENTS: InstrumentInfo[] = [...TV_INSTRUMENTS, ...A_SHARE_INSTRUMENTS];
+
+export function resolveInstrument(rawSymbol: string): InstrumentInfo | null {
+  return resolveTvInstrument(rawSymbol) ?? resolveAShareInstrument(rawSymbol);
+}
+
+export function initialSymbol(): string {
+  try {
+    const query = new URLSearchParams(window.location.search).get("symbol");
+    const fromQuery = query ? resolveInstrument(query) : null;
+    if (fromQuery) return fromQuery.symbol;
+    const stored = window.localStorage.getItem("gold-pa-instrument-v1");
+    const fromStorage = stored ? resolveInstrument(stored) : null;
+    if (fromStorage) return fromStorage.symbol;
+  } catch {
+    // Fall through to the original TradingVue default.
+  }
+  return initialTvSymbol();
+}
+
+export function marketBarLimit(inst: InstrumentInfo): number {
+  return inst.market === "a_share" ? 320 : TV_FULL_BARS;
+}
+
+export function fetchInstrumentBars(inst: InstrumentInfo): Promise<MarketDataResult> {
+  return inst.market === "a_share" ? fetchTencentBars(inst, { limit: marketBarLimit(inst) }) : fetchTradingVueBars(inst);
+}
+
+export function dataSourceLabel(inst: InstrumentInfo): string {
+  return inst.market === "a_share" ? "腾讯 A 股" : inst.provider_label;
+}
+
+export function dataEndpoint(inst: InstrumentInfo): string {
+  return inst.market === "a_share" ? tencentSymbolFor(inst) : `${inst.tradingvue_exchange}:${inst.tradingvue_symbol}`;
+}

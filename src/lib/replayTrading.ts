@@ -33,11 +33,13 @@ export const QTY_UNIT = "盎司";
 export type PaperCurrency = "USD" | "CNY";
 
 export function paperCurrencyFor(market: string | undefined | null): PaperCurrency {
-  return market === "cn_futures" ? "CNY" : "USD";
+  return market === "cn_futures" || market === "a_share" ? "CNY" : "USD";
 }
 
 export function qtyUnitFor(market: string | undefined | null): string {
-  return market === "cn_futures" ? "手" : QTY_UNIT;
+  if (market === "cn_futures") return "手";
+  if (market === "a_share") return "股";
+  return QTY_UNIT;
 }
 
 const EPS = 1e-9;
