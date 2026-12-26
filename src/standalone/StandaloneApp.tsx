@@ -244,24 +244,26 @@ export default function StandaloneApp() {
     return () => window.clearTimeout(timer);
   }, [replayActive, replayPlaying, replayCursor, replaySpeed, bars.length]);
 
+  /** Enter replay paused at the first bar — playback only starts on user action. */
   const startReplay = useCallback(() => {
     if (!bars.length) return;
     setReplayIndex(0);
-    setReplayPlaying(true);
+    setReplayPlaying(false);
     setReplayActive(true);
     setClickedBar(null);
     setActiveTool("cursor");
   }, [bars.length]);
 
   /** Click any candle to keep earlier bars and replay from there; while replay
-   *  is active a click only selects the bar — exit first to re-pick a start (prevents mis-taps). */
+   *  is active a click only selects the bar — exit first to re-pick a start (prevents mis-taps).
+   *  Entering paused (no auto-play): press play or step manually. */
   const replayFromBar = useCallback(
     (bar: Bar) => {
       if (replayActive) return;
       const idx = bars.findIndex((b) => b.ts === bar.ts);
       if (idx < 0) return;
       setReplayIndex(idx);
-      setReplayPlaying(true);
+      setReplayPlaying(false);
       setReplayActive(true);
       setClickedBar(bar);
       setActiveTool("cursor");
