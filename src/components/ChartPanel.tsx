@@ -103,6 +103,8 @@ interface SessionBandView {
 interface OverlayState {
   separators: { x: number; label: string; key: string }[];
   sessionBands: SessionBandView[];
+  /** Highlight for the K-line clicked as replay start / selected bar. */
+  picked: { left: number; width: number; tagLeft: number; time: string } | null;
   /** Bottom of the plot area (above the time axis), used to size session bands. */
   plotBottom: number;
   risk: Band | null;
@@ -153,6 +155,8 @@ interface Props {
   viewRequest: { mode: "recent" | "all"; token: number } | null;
   onSelectAnnotation: (id: number | null) => void;
   onBarClick: (bar: Bar) => void;
+  /** Timestamp of the clicked K-line (replay-start pick); highlighted on the chart. */
+  pickedBarTs?: string | null;
   /** Optional idle hint override (standalone build has no annotation review). */
   hintIdle?: string;
 }
@@ -245,6 +249,7 @@ export default function ChartPanel({
   viewRequest,
   onSelectAnnotation,
   onBarClick,
+  pickedBarTs = null,
   hintIdle,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -318,6 +323,7 @@ export default function ChartPanel({
   const [overlay, setOverlay] = useState<OverlayState>({
     separators: [],
     sessionBands: [],
+    picked: null,
     plotBottom: 0,
     risk: null,
     reward: null,
@@ -341,6 +347,9 @@ export default function ChartPanel({
   }, [bars]);
   const idxByTsRef = useRef(idxByTs);
   idxByTsRef.current = idxByTs;
+
+  const pickedTsRef = useRef<string | null>(pickedBarTs);
+  pickedTsRef.current = pickedBarTs;
 
   const drawingsRef = useRef(drawings);
   drawingsRef.current = drawings;
@@ -1054,6 +1063,41 @@ export default function ChartPanel({
       }
     }
 
+    // Picked K-line: outline the clicked candle column and pin a readable tag to it
+    // so the user can tell exactly which bar will start the replay.
+    let picked: OverlayState["picked"] = null;
+    const pickedTs = pickedTsRef.current;
+    if (pickedTs) {
+      const idx = idxByTsRef.current.get(pickedTs);
+      if (idx !== undefined) {
+        const tsApi = chart.timeScale();
+        const rawX = tsApi.logicalToCoordinate(idx as unknown as Logical);
+        if (rawX !== null && Number.isFinite(Number(rawX))) {
+          const center = Number(rawX);
+          let spacing = 8;
+          const nIdx = idx + 1 < bs.length ? idx + 1 : idx - 1;
+          if (nIdx >= 0 && nIdx < bs.length) {
+            const rawN = tsApi.logicalToCoordinate(nIdx as unknown as Logical);
+            if (rawN !== null) {
+              const s = Math.abs(Number(rawN) - center);
+              if (Number.isFinite(s) && s > 0) spacing = s;
+            }
+          }
+          if (center >= -spacing && center <= plotRight + spacing) {
+            // Keep a usable column even when zoomed far out, but never wider than 28px.
+            const half = Math.max(3, Math.min(spacing / 2, 14));
+            const left = Math.max(0, center - half);
+            const right = Math.min(plotRight, center + half);
+            if (right - left >= 2) {
+              const tagW = 132;
+              const tagLeft = Math.max(4, Math.min(Math.max(4, plotRight - tagW - 4), center - tagW / 2));
+              picked = { left, width: right - left, tagLeft, time: fmtShort(pickedTs) };
+            }
+          }
+        }
+      }
+    }
+
     let risk: OverlayState["risk"] = null;
     let reward: OverlayState["reward"] = null;
     const sel = selectedRef.current;
@@ -1208,7 +1252,7 @@ export default function ChartPanel({
       lastTop = t;
     }
 
-    setOverlay({ separators: seps, sessionBands: bands, plotBottom, risk, reward, tradeRisk, tradeReward, tradeLines, width, height });
+    setOverlay({ separators: seps, sessionBands: bands, picked, plotBottom, risk, reward, tradeRisk, tradeReward, tradeLines, width, height });
   }, [getStageMetrics]);
 
   const scheduleOverlay = useCallback(() => {
@@ -2019,6 +2063,11 @@ export default function ChartPanel({
     scheduleOverlay();
   }, [trading, layers, scheduleOverlay]);
 
+  // Repaint the picked-bar highlight whenever the clicked K-line changes.
+  useEffect(() => {
+    scheduleOverlay();
+  }, [pickedBarTs, scheduleOverlay]);
+
   // Pan to selected annotation if it is outside the current viewport.
   useEffect(() => {
     if (!selected) return;
@@ -2103,6 +2152,22 @@ export default function ChartPanel({
             <span>{s.label}</span>
           </div>
         ))}
+        {overlay.picked && (
+          <>
+            <div
+              className="picked-bar"
+              style={{
+                left: `${overlay.picked.left}px`,
+                width: `${overlay.picked.width}px`,
+                height: `${overlay.plotBottom}px`,
+              }}
+            />
+            <div className="picked-bar-tag" style={{ left: `${overlay.picked.tagLeft}px` }}>
+              <b>已选 K 线</b>
+              <i>{overlay.picked.time}</i>
+            </div>
+          </>
+        )}
         {overlay.reward && (
           <div
             className="band band-reward"
