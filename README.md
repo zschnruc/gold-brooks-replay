@@ -4,6 +4,8 @@
 
 直接下载 / 打开仓库根目录的 **[`gold-brooks-replay.html`](./gold-brooks-replay.html)**（约 513 KB，React、Lightweight Charts、JS、CSS 全部内联）。
 
+在线版（GitHub Pages，内容与 `gold-brooks-replay.html` 完全一致）：**https://zschnruc.github.io/gold-brooks-replay/**
+
 > 本仓库是独立版本，与带后端、规则标注审核、本地累积库的多品种工作台仓库 [`gold-brooks-workbench`](https://github.com/zschnruc/gold-brooks-workbench) 分开维护，不复用其代码或提交历史。
 
 ## 数据来源
@@ -29,7 +31,7 @@
 
 - 无 pa_analyzer 规则标注 / 审核队列 / 右侧复盘面板。
 - 无后端服务和 SQLite 本地累积库，无东方财富 / 新浪 / CNBC 多源回退，无自动轮询。
-- 无 GitHub Pages / 在线部署脚本，本身就是一个可离线打开的 HTML。
+- 无线上的 GitHub Actions 自动部署：Pages 由 `npm run deploy` 手动触发（推送 `gh-pages` 分支，见下）。
 
 ## 开发与构建
 
@@ -40,7 +42,10 @@ npm ci               # 安装依赖
 npm test             # 运行前端逻辑单测（41 项：数据层 10 + 回放模拟交易 23 + 画线数据模型 8）
 npm run build        # tsc --noEmit + vite 构建 + 内联，输出 ./gold-brooks-replay.html
 npm run dev          # 本地开发预览（Vite）
+npm run deploy       # 重新构建单文件并把 gold-brooks-replay.html 推到 gh-pages 发布页
 ```
+
+`npm run deploy` 需要 `gh auth login`（`repo` 权限）或环境变量 `GITHUB_TOKEN`，仓库名从 `origin` 远程解析。发布分支 `gh-pages` 只含 `index.html`（即单文件 HTML 的副本）与空的 `.nojekyll`，GitHub Pages 来源设为 `gh-pages` 根目录；提交 `main` 不会自动上线，需手动执行 `npm run deploy`。
 
 ## 目录结构
 
@@ -49,6 +54,7 @@ gold-brooks-replay.html        构建产物：可直接打开的单文件 HTML
 index.html                     页面壳（构建时内联资源）
 vite.config.ts                 Vite 配置（单入口、单 chunk、单 CSS）
 scripts/build-standalone.mjs   构建并把 JS/CSS 内联进单文件 HTML
+scripts/deploy-pages.mjs       把单文件 HTML 推到 gh-pages 分支并确认 Pages 已开启
 src/
   standalone/
     main.tsx                   入口
