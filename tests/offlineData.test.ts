@@ -43,3 +43,11 @@ test("offline CSV gives actionable errors for missing columns and tiny files", (
   assert.throws(() => parseOfflineCsv("time,open,close\n2024-01-02,1,2", options), /缺少 OHLC 列/);
   assert.throws(() => parseOfflineCsv("time,open,high,low,close\n2024-01-02,1,2,1,2", options), /不足 2 根/);
 });
+
+test("Wind historical OHLC headers prefer transaction timestamp over trade date", () => {
+  const csv = `Wind代码,历史开盘价,历史最高价,历史收盘价,历史最低价,交易时间,日期\nAU01.SHF,619.32,619.38,619.02,618.62,2024-12-25T21:05:00+08:00,20241226\nAU01.SHF,619.04,619.06,618.94,618.82,2024-12-25T21:10:00+08:00,20241226\n`;
+  const result = parseOfflineCsv(csv, { fileName: "wind.csv", market: "cn_futures" });
+  assert.equal(result.bars.length, 2);
+  assert.deepEqual(result.bars.map((b) => b.ts), ["2024-12-25 21:05", "2024-12-25 21:10"]);
+  assert.equal(result.bars[0].high, 619.38);
+});

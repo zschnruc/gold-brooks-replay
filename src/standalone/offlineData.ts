@@ -17,14 +17,14 @@ export interface OfflineImportResult extends MarketDataResult {
   fileName: string;
 }
 
-const TIME_HEADERS = ["datetime", "timestamp", "time", "date", "日期时间", "时间", "日期", "交易时间"];
+const TIME_HEADERS = ["datetime", "timestamp", "交易时间", "日期时间", "time", "时间", "date", "日期"];
 const DATE_HEADERS = ["date", "日期", "交易日期"];
 const CLOCK_HEADERS = ["time", "时间", "时刻"];
 const FIELD_HEADERS = {
-  open: ["open", "o", "开盘", "开盘价"],
-  high: ["high", "h", "最高", "最高价"],
-  low: ["low", "l", "最低", "最低价"],
-  close: ["close", "c", "收盘", "收盘价"],
+  open: ["open", "o", "开盘", "开盘价", "历史开盘价"],
+  high: ["high", "h", "最高", "最高价", "历史最高价"],
+  low: ["low", "l", "最低", "最低价", "历史最低价"],
+  close: ["close", "c", "收盘", "收盘价", "历史收盘价"],
 } as const;
 
 function normalizedHeader(value: unknown): string {

@@ -5944,3 +5944,26 @@ code {
   .offline-file-picker b { max-width: 240px; }
   .offline-modal-actions .btn { min-height: 44px; }
 }
+
+/* Native / aggregated timeframe switch */
+.timeframe-bar { display: flex; align-items: center; gap: 4px; padding: 9px 16px 0; }
+.timeframe-label { margin-right: 5px; color: var(--muted); font-size: 11px; }
+.timeframe-button {
+  min-width: 42px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--ink-2);
+  background: transparent;
+  font: 600 11px/1 var(--mono);
+  transition: color 150ms ease-out, background 150ms ease-out, border-color 150ms ease-out;
+}
+.timeframe-button:hover:not(:disabled) { background: var(--surface-3); }
+.timeframe-button.active { color: var(--gold-deep); border-color: var(--gold-line); background: var(--gold-soft); }
+.timeframe-button:disabled { opacity: 0.35; }
+.timeframe-button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (max-width: 640px) {
+  .timeframe-bar { padding: 9px 12px 0; gap: 3px; }
+  .timeframe-button { min-width: 44px; min-height: 40px; }
+}

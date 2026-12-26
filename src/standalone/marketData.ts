@@ -1,4 +1,5 @@
 import type { InstrumentInfo } from "../types";
+import { timeframeFor, type TimeframeDefinition } from "./timeframes.ts";
 import { A_SHARE_INSTRUMENTS, resolveAShareInstrument } from "./aShareCatalog.ts";
 import { fetchTencentBars, tencentSymbolFor } from "./tencentData.ts";
 import {
@@ -38,8 +39,10 @@ export function marketBarLimit(inst: InstrumentInfo): number {
   return inst.market === "a_share" ? 320 : TV_FULL_BARS;
 }
 
-export function fetchInstrumentBars(inst: InstrumentInfo): Promise<MarketDataResult> {
-  return inst.market === "a_share" ? fetchTencentBars(inst, { limit: marketBarLimit(inst) }) : fetchTradingVueBars(inst);
+export function fetchInstrumentBars(inst: InstrumentInfo, timeframe: TimeframeDefinition = timeframeFor(5)): Promise<MarketDataResult> {
+  return inst.market === "a_share"
+    ? fetchTencentBars(inst, { limit: marketBarLimit(inst), timeframe })
+    : fetchTradingVueBars(inst, { timeframe });
 }
 
 export function dataSourceLabel(inst: InstrumentInfo): string {

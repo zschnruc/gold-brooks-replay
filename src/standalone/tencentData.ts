@@ -1,5 +1,6 @@
 import type { InstrumentInfo } from "../types";
 import { formatBeijingKey, rawBeijingKey, rowsToBars, type FetchTvBarsOptions, type FetchTvBarsResult, type TvKlineRow } from "./tvData.ts";
+import { timeframeFor, type TimeframeDefinition } from "./timeframes.ts";
 
 export const TENCENT_API_HOST = "ifzq.gtimg.cn";
 export const TENCENT_KLINE_PATH = "/appstock/app/kline/mkline";
@@ -25,10 +26,13 @@ export function tencentSymbolFor(inst: Pick<InstrumentInfo, "symbol" | "eastmone
   return `${secid.startsWith("1.") ? "sh" : /^(?:4|8|9)/.test(code) ? "bj" : "sz"}${code}`;
 }
 
-export function tencentUrl(inst: Pick<InstrumentInfo, "symbol" | "eastmoney_secid" | "tencent_symbol">, limit = 1500, callback = "m5_data"): string {
+export function tencentUrl(inst: Pick<InstrumentInfo, "symbol" | "eastmoney_secid" | "tencent_symbol">, limit = 1500, callback = "m5_data", timeframe: TimeframeDefinition = timeframeFor(5)): string {
   const symbol = tencentSymbolFor(inst);
   if (!/^(?:sh|sz|bj)\d{6}$/.test(symbol)) throw new Error("该股票未配置腾讯行情代码");
-  return `https://${TENCENT_API_HOST}${TENCENT_KLINE_PATH}?param=${symbol},m5,,${Math.max(5, Math.floor(limit))}&_var=${encodeURIComponent(callback)}`;
+  const count = Math.max(5, Math.floor(limit));
+  const path = timeframe.minutes === 1440 ? "/appstock/app/kline/kline" : TENCENT_KLINE_PATH;
+  const range = timeframe.minutes === 1440 ? `${symbol},day,,,${count}` : `${symbol},${timeframe.tencentPeriod},,${count}`;
+  return `https://${TENCENT_API_HOST}${path}?param=${range}&_var=${encodeURIComponent(callback)}`;
 }
 
 /** Strip the `_var=...` JavaScript wrapper returned by Tencent's script endpoint. */
@@ -39,16 +43,16 @@ export function unwrapTencentPayload(text: string): unknown {
   return JSON.parse(trimmed.slice(eq + 1));
 }
 
-/** Tencent m5 rows: YYYYMMDDHHMM, open, close, high, low, volume (lots). */
-export function parseTencentPayload(payload: unknown, symbol: string, nowMs = Date.now()): TencentParseResult {
+/** Tencent minute rows: YYYYMMDDHHMM; daily rows: YYYY-MM-DD. OHLC order is open, close, high, low. */
+export function parseTencentPayload(payload: unknown, symbol: string, nowMs = Date.now(), timeframe: TimeframeDefinition = timeframeFor(5)): TencentParseResult {
   if (!payload || typeof payload !== "object") throw new Error("腾讯行情返回内容不是 JSON 对象");
   const body = payload as Record<string, unknown>;
   if (body.code !== 0 && body.code !== "0") throw new Error(`腾讯行情接口返回错误 code=${String(body.code)}`);
   const root = body.data;
   const stock = root && typeof root === "object" ? (root as Record<string, unknown>)[symbol] : null;
   if (!stock || typeof stock !== "object") throw new Error("腾讯行情未返回该股票的数据，请检查股票代码");
-  const klines = (stock as Record<string, unknown>).m5;
-  if (!Array.isArray(klines) || !klines.length) throw new Error("腾讯行情未返回 5 分钟 K 线（m5 为空）");
+  const klines = (stock as Record<string, unknown>)[timeframe.tencentPeriod];
+  if (!Array.isArray(klines) || !klines.length) throw new Error(`腾讯行情未返回${timeframe.name} K 线（${timeframe.tencentPeriod} 为空）`);
   const latestAllowed = formatBeijingKey(nowMs + 15 * 60000);
   const byTime = new Map<string, TvKlineRow>();
   let skipped = 0;
@@ -59,7 +63,7 @@ export function parseTencentPayload(payload: unknown, symbol: string, nowMs = Da
       skipped += 1;
       continue;
     }
-    const time = rawBeijingKey(item[0]);
+    const time = timeframe.minutes === 1440 ? rawBeijingKey(String(item[0]).replace(/-/g, "")) : rawBeijingKey(item[0]);
     if (!time) {
       skipped += 1;
       continue;
@@ -120,11 +124,11 @@ function loadTencentScript(url: string, callback: string, timeoutMs: number, sig
   });
 }
 
-function resultFromPayload(payload: unknown, inst: InstrumentInfo, nowMs: number): FetchTvBarsResult {
+function resultFromPayload(payload: unknown, inst: InstrumentInfo, nowMs: number, timeframe: TimeframeDefinition): FetchTvBarsResult {
   const symbol = tencentSymbolFor(inst);
-  const parsed = parseTencentPayload(payload, symbol, nowMs);
+  const parsed = parseTencentPayload(payload, symbol, nowMs, timeframe);
   return {
-    bars: rowsToBars(parsed.rows, { athensGold: false, nowMs }),
+    bars: rowsToBars(parsed.rows, { athensGold: false, nowMs, intervalMinutes: timeframe.minutes }),
     rows: parsed.rows,
     meta: {
       endpoint: symbol,
@@ -143,13 +147,14 @@ function resultFromPayload(payload: unknown, inst: InstrumentInfo, nowMs: number
 export async function fetchTencentBars(inst: InstrumentInfo, opts: FetchTvBarsOptions = {}): Promise<FetchTvBarsResult> {
   const nowMs = opts.nowMs ?? Date.now();
   const timeoutMs = opts.timeoutMs ?? 15000;
+  const timeframe = opts.timeframe ?? timeframeFor(5);
   if (!opts.fetchImpl) {
     const callback = `__goldReplayTencent${Date.now()}${Math.random().toString(36).slice(2)}`;
-    const payload = await loadTencentScript(tencentUrl(inst, opts.limit ?? 1500, callback), callback, timeoutMs, opts.signal);
-    return resultFromPayload(payload, inst, nowMs);
+    const payload = await loadTencentScript(tencentUrl(inst, opts.limit ?? 1500, callback, timeframe), callback, timeoutMs, opts.signal);
+    return resultFromPayload(payload, inst, nowMs, timeframe);
   }
-  const url = tencentUrl(inst, opts.limit ?? 1500);
+  const url = tencentUrl(inst, opts.limit ?? 1500, "m5_data", timeframe);
   const res = await opts.fetchImpl(url, { method: "GET", mode: "cors", cache: "no-store", signal: opts.signal });
   if (!res.ok) throw new Error(`腾讯行情接口 HTTP ${res.status}`);
-  return resultFromPayload(unwrapTencentPayload(await res.text()), inst, nowMs);
+  return resultFromPayload(unwrapTencentPayload(await res.text()), inst, nowMs, timeframe);
 }

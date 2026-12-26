@@ -13,6 +13,9 @@
 import type { Bar, GoldSession, InstrumentInfo } from "../types";
 import { STANDALONE_CATALOG } from "./catalog.ts";
 
+import type { TimeframeDefinition } from "./timeframes.ts";
+import { timeframeFor } from "./timeframes.ts";
+
 export const TV_API_HOST = "mkt.tradingvue.com";
 export const TV_KLINE_PATH = "/v1/{exchange}/other/spechisperiodkline";
 export const TV_SELECT_FIELDS = "date,open,high,low,close,volume,tradeDay";
@@ -146,10 +149,10 @@ interface RawParts {
   s: number;
 }
 
-/** Parse TradingVue's `YYYYMMDDHHMMSS` / `YYYYMMDDHHMM` wall-clock token. */
+/** Parse TradingVue's `YYYYMMDD` / `YYYYMMDDHHMMSS` / `YYYYMMDDHHMM` token. */
 export function parseTvRawTime(raw: unknown): RawParts | null {
   const text = String(raw ?? "").trim();
-  const size = text.length >= 14 ? 14 : text.length >= 12 ? 12 : 0;
+  const size = text.length >= 14 ? 14 : text.length >= 12 ? 12 : text.length >= 8 ? 8 : 0;
   if (!size) return null;
   const digits = text.slice(0, size);
   if (!/^\d+$/.test(digits)) return null;
@@ -319,7 +322,8 @@ export function parseTradingVuePayload(payload: unknown, opts: TvParseOptions): 
       skipped += 1;
       continue;
     }
-    const key = opts.athensWallTime ? athensRawToBeijingKey(item[0]) : rawBeijingKey(item[0]);
+    const isDaily = /^\d{8}$/.test(String(item[0] ?? "").trim());
+    const key = opts.athensWallTime && !isDaily ? athensRawToBeijingKey(item[0]) : rawBeijingKey(item[0]);
     if (!key) {
       skipped += 1;
       continue;
@@ -419,7 +423,8 @@ export function rowsToBars(rows: TvKlineRow[], opts: RowsToBarsOptions): Bar[] {
     }
     const range = r.high - r.low;
     const sessionDate = r.time.slice(0, 10);
-    const goldSession = opts.athensGold ? goldSessionFor(r.time) : futuresSessionFor(r.time);
+    const daily = (opts.intervalMinutes ?? INTERVAL_MINUTES) >= 1440;
+    const goldSession = daily ? null : opts.athensGold ? goldSessionFor(r.time) : futuresSessionFor(r.time);
     const closeMs = beijingKeyToUtcMs(r.time) + (opts.intervalMinutes ?? INTERVAL_MINUTES) * 60000;
     out.push({
       ts: r.time,
@@ -448,15 +453,15 @@ export function rowsToBars(rows: TvKlineRow[], opts: RowsToBarsOptions): Bar[] {
 /* Browser fetch                                                       */
 /* ------------------------------------------------------------------ */
 
-export function tradingVueUrl(inst: Pick<InstrumentInfo, "tradingvue_exchange" | "tradingvue_symbol">, limit = TV_FULL_BARS): string {
+export function tradingVueUrl(inst: Pick<InstrumentInfo, "tradingvue_exchange" | "tradingvue_symbol">, limit = TV_FULL_BARS, timeframe: TimeframeDefinition = timeframeFor(5)): string {
   const exchange = String(inst.tradingvue_exchange || "").trim();
   const code = String(inst.tradingvue_symbol || "").trim();
   if (!exchange || !code) throw new Error("该品种未配置 TradingVue 代码");
   const params = new URLSearchParams({
     select: TV_SELECT_FIELDS,
-    period: "5",
+    period: timeframe.tvPeriod,
     code,
-    type: "min",
+    type: timeframe.tvType,
     exempt: "0",
     dtbeocflag: "open",
     begin: `-${Math.max(1, Math.floor(limit))}`,
@@ -467,6 +472,7 @@ export function tradingVueUrl(inst: Pick<InstrumentInfo, "tradingvue_exchange" |
 
 export interface FetchTvBarsOptions {
   limit?: number;
+  timeframe?: TimeframeDefinition;
   signal?: AbortSignal;
   nowMs?: number;
   timeoutMs?: number;
@@ -490,7 +496,8 @@ export interface FetchTvBarsResult {
 }
 
 export async function fetchTradingVueBars(inst: InstrumentInfo, opts: FetchTvBarsOptions = {}): Promise<FetchTvBarsResult> {
-  const url = tradingVueUrl(inst, opts.limit ?? TV_FULL_BARS);
+  const timeframe = opts.timeframe ?? timeframeFor(5);
+  const url = tradingVueUrl(inst, opts.limit ?? TV_FULL_BARS, timeframe);
   const doFetch = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const timeoutMs = opts.timeoutMs ?? 15000;
   const ctrl = new AbortController();
@@ -529,7 +536,7 @@ export async function fetchTradingVueBars(inst: InstrumentInfo, opts: FetchTvBar
   const nowMs = opts.nowMs ?? Date.now();
   const athensGold = inst.market === "xauusd";
   const parsed = parseTradingVuePayload(payload, { athensWallTime: athensGold, nowMs });
-  const bars = rowsToBars(parsed.rows, { athensGold, nowMs });
+  const bars = rowsToBars(parsed.rows, { athensGold, nowMs, intervalMinutes: timeframe.minutes });
   if (bars.length === 0) throw new Error("TradingVue 未返回有效 K 线");
   return {
     bars,

@@ -1,6 +1,6 @@
 # Gold Brooks · 回放与模拟交易（单文件版）
 
-把 **5 分钟 K 线 + 逐根回放 + 模拟交易 + 手动画线** 打包进**一个 HTML 文件**的轻量交易训练工具，覆盖现货黄金、中国期货与 A 股。双击用 Chrome / Edge 打开即可使用，不需要后端、不需要联网服务、不依赖其他文件。
+把 **多周期 K 线 + 逐根回放 + 模拟交易 + 手动画线** 打包进**一个 HTML 文件**的轻量交易训练工具，覆盖现货黄金、中国期货与 A 股。双击用 Chrome / Edge 打开即可使用，不需要后端、不需要联网服务、不依赖其他文件。
 
 直接下载 / 打开仓库根目录的 **[`gold-brooks-replay.html`](./gold-brooks-replay.html)**（React、Lightweight Charts、JS、CSS 全部内联）。
 
@@ -10,9 +10,10 @@
 
 ## 数据来源
 
-- 现货黄金与中国期货使用 **TradingVue** 公共接口；A 股使用 **腾讯证券** 公共行情接口，均由浏览器直连：
-  - TradingVue：`https://mkt.tradingvue.com/v1/{X|shfe|dce|zce}/other/spechisperiodkline?...`，一次拉取最近约 1500 根 5 分钟 K 线。
-  - 腾讯证券：`https://ifzq.gtimg.cn/appstock/app/kline/mkline?param={市场代码},m5,,320&_var=...`，通过脚本方式加载最近 320 根 5 分钟 K 线，适配纯静态页面与 `file://` 打开方式。
+- 支持 **5 分钟、15 分钟、60 分钟和日线**，可在图表上方直接切换；交易与画线按「品种 + 周期」隔离保存。
+- 现货黄金与中国期货使用 **TradingVue** 公共接口；A 股使用 **腾讯证券** 公共行情接口，均由浏览器直连，一次拉取最近约 1500 根黄金 / 期货 K 线或 320 根 A 股 K 线：
+  - TradingVue：`https://mkt.tradingvue.com/v1/{X|shfe|dce|zce}/other/spechisperiodkline?...`，分钟周期使用 `type=min`，日线使用 `type=day`。
+  - 腾讯证券：分钟线使用 `mkline?param={市场代码},m5|m15|m60,,320&_var=...`，日线使用 `kline/kline`，通过脚本方式加载，适配纯静态页面与 `file://` 打开方式。
   - K 线只保存在页面内存（不在本地落地），刷新即重新拉取。
 - 内嵌 TradingVue 覆盖的 **71 个品种**：现货黄金 `XAUUSD`（雅典墙钟转北京时间），以及上期所 / 大商所 / 郑商所主连（北京时间）。
 - 内嵌 **20 个常用 A 股快捷标的**，同时支持直接输入沪市、深市、北交所六位股票代码，也接受 `SH600519`、`SZ300750`、`BJ430047` 前缀格式。
@@ -24,12 +25,13 @@
 
 点击页头「导入数据」，选择本地 CSV / TXT 即可回放多年历史，不需要联网或后端，文件不会上传。支持：
 
-- 必需 OHLC 列：`time,open,high,low,close`，也支持 `date + time` 分列与中文表头。
+- 必需 OHLC 列：`time,open,high,low,close`，也支持 `date + time` 分列、中文 OHLC 表头及 Wind 的「历史开盘价 / 最高价 / 最低价 / 收盘价」表头。
 - 自动识别逗号、Tab、分号分隔，支持 UTF-8 与 GBK / GB18030 编码。
-- 时间支持 `YYYY-MM-DD HH:MM[:SS]`、紧凑数字、Unix 秒 / 毫秒；不带时区的时间按北京时间处理。
+- 时间支持 `YYYY-MM-DD HH:MM[:SS]`、紧凑数字、Unix 秒 / 毫秒；不带时区的时间按北京时间处理，Wind 文件优先使用「交易时间」列。
 - 自动识别 K 线周期，按时间排序，重复时间保留最后一行，并剔除无效时间与 OHLC 关系异常的行。
+- 本地数据可向上聚合到更高的标准周期，例如 5 分钟可切换至 15 分钟、60 分钟和日线；不能从高周期还原低周期。
 - 单个文件最大 100 MB、500,000 根有效 K 线；更大的分钟数据请按年份或月份拆分。
-- 导入数据只保留在当前页面内存，刷新网页后需重新选择文件；交易与画线仍按导入的品种代码保存在本机。
+- 导入数据只保留在当前页面内存，刷新网页后需重新选择文件；交易与画线仍按导入的品种代码和周期保存在本机。
 
 导入后可直接使用逐根回放、随机回放、模拟交易与画线。窗口内提供 CSV 示例下载。
 
@@ -51,7 +53,7 @@
   - 桌面 / 平板 / 手机均为单列流式布局（不再有 1120px 固定最小宽度，`100dvh` 适配移动端动态视口）：状态提示与画线工具合并为一行工具栏；手机端画线工具横向滑动、图层面板收成图标 + 计数。
   - 手机端模拟交易票条改为两行网格——第一行跨品种持仓摘要 + 展开按钮，第二行数量 / 止损止盈 / 挂单 / SELL / BUY 始终在视口内；展开后的持仓与挂单改为卡片式（平半 / 平仓 / 取消无需横向滚动），交易弹层变为底部面板，提示浮层固定在 BUY / SELL 上方。
   - **K 线窗口最大化**：隐藏页面顶栏与页脚，但始终保留图表头、画线工具、底部回放条与模拟交易票条在窗口内；图表区域自适应剩余高度（`flex: 1 1 0; min-height: 0`），短屏 / 横屏自动压缩次要信息并隐藏图例页脚，因此最大化时回放与模拟交易不会被挤出窗口。
-- **持久化**：模拟交易命令、画线、图层与上次品种保存在浏览器 `localStorage`（`gold-pa-replay-trading-v2:{SYMBOL}`、`gold-pa-drawings-v1:{SYMBOL}`、`gold-pa-chart-layers-v1`、`gold-pa-instrument-v1`）。`file://` 打开时为该文件独立的本地存储。
+- **持久化**：模拟交易命令、画线、图层与上次品种保存在浏览器 `localStorage`（`gold-pa-replay-trading-v2:{SYMBOL[:TF周期]}`、`gold-pa-drawings-v1:{SYMBOL[:TF周期]}`、`gold-pa-chart-layers-v1`、`gold-pa-instrument-v1`）。`file://` 打开时为该文件独立的本地存储。
 
 ## 不包含
 
@@ -64,7 +66,7 @@
 
 ```bash
 npm ci               # 安装依赖
-npm test             # 运行前端逻辑与布局单测（85 项，含离线导入、A 股数据、账户规则与随机回放测试）
+npm test             # 运行前端逻辑与布局单测（91 项，含多周期、离线导入、A 股数据、账户规则与随机回放测试）
 npm run build        # tsc --noEmit + vite 构建 + 内联，输出 ./gold-brooks-replay.html
 npm run dev          # 本地开发预览（Vite）
 npm run deploy       # 手动备用：构建并推送 gh-pages（需要 gh 或 GITHUB_TOKEN）
@@ -85,13 +87,14 @@ scripts/deploy-pages.mjs       把单文件 HTML 推到 gh-pages 分支并确认
 src/
   standalone/
     main.tsx                   入口
-    StandaloneApp.tsx          单文件版界面（品种 / 刷新 / 回放 / 交易 / 画线 / 最大化）
+    StandaloneApp.tsx          单文件版界面（品种 / 周期 / 刷新 / 回放 / 交易 / 画线 / 最大化）
     marketData.ts              统一品种解析、数据源路由与页面元信息
+    timeframes.ts              周期定义、本地向上聚合与分周期存储键
     tvData.ts                  直连 TradingVue 抓取与解析、北京时间、时段分类、EMA/ATR、合约映射
     catalog.ts                 内嵌 71 个 TradingVue 品种目录
     aShareCatalog.ts           常用 A 股目录与沪深北代码映射
-    tencentData.ts             腾讯 A 股 5 分钟 K 线脚本加载与解析
-  components/                  ChartPanel / ReplayBar / TradeDock / DrawingToolbar / LayersMenu / InstrumentMenu / Icons
+    tencentData.ts             腾讯 A 股多周期 K 线脚本加载与解析
+  components/                  ChartPanel / ReplayBar / TradeDock / DrawingToolbar / TimeframeBar 等组件
   lib/                         replayTrading（撮合引擎）/ chartDrawings / chartLayers / sessionBands（日盘夜盘、亚欧美盘分组）/ chartZoom（价格轴缩放）/ format / instruments
   types.ts  styles.css
 tests/                         node:test 单测（node --test tests/*.test.ts；含 responsiveLayout 布局约束回归）
