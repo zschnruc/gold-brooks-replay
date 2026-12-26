@@ -3,6 +3,7 @@ import ChartPanel from "../components/ChartPanel";
 import ReplayBar from "../components/ReplayBar";
 import TradeDock, { initialDockExpanded } from "../components/TradeDock";
 import InstrumentMenu from "../components/InstrumentMenu";
+import OfflineImport from "../components/OfflineImport";
 import LayersMenu from "../components/LayersMenu";
 import DrawingToolbar from "../components/DrawingToolbar";
 import { AlertIcon, ChartIcon, CloseIcon, InfoIcon, RefreshIcon } from "../components/Icons";
@@ -44,6 +45,7 @@ import {
   saveStoredSymbol,
   type MarketDataResult,
 } from "./marketData";
+import { intervalLabel, type OfflineImportResult } from "./offlineData";
 
 type Toast = { type: "success" | "error" | "info"; message: string } | null;
 
@@ -54,7 +56,9 @@ function errText(e: unknown): string {
 
 export default function StandaloneApp() {
   const [symbol, setSymbol] = useState<string>(() => initialSymbol());
-  const inst = useMemo<InstrumentInfo>(() => resolveInstrument(symbol) ?? STANDALONE_INSTRUMENTS[0], [symbol]);
+  const [offline, setOffline] = useState<OfflineImportResult | null>(null);
+  const inst = useMemo<InstrumentInfo>(() => offline?.instrument ?? resolveInstrument(symbol) ?? STANDALONE_INSTRUMENTS[0], [offline, symbol]);
+  const tfLabel = offline ? intervalLabel(offline.intervalMinutes) : "5M";
 
   const [bars, setBars] = useState<Bar[]>([]);
   const [meta, setMeta] = useState<MarketDataResult["meta"] | null>(null);
@@ -81,7 +85,7 @@ export default function StandaloneApp() {
   const toastTimer = useRef<number | null>(null);
   const requestSeq = useRef(0);
   const symbolRef = useRef(symbol);
-  symbolRef.current = symbol;
+  symbolRef.current = offline?.instrument.symbol ?? symbol;
 
   const showToast = useCallback((t: Toast) => {
     setToast(t);
@@ -93,7 +97,7 @@ export default function StandaloneApp() {
     [showToast]
   );
 
-  /* ---------------- Data: direct provider pull ---------------- */
+  /* ---------------- Data: direct provider pull / local CSV ---------------- */
 
   const fetchFor = useCallback(async (target: InstrumentInfo) => {
     const seq = ++requestSeq.current;
@@ -117,14 +121,36 @@ export default function StandaloneApp() {
   }, []);
 
   useEffect(() => {
-    void fetchFor(inst);
-  }, [inst, fetchFor]);
+    if (!offline) void fetchFor(inst);
+  }, [inst, fetchFor, offline]);
 
   const handleFetch = useCallback(() => {
-    if (fetching) return;
+    if (fetching || offline) return;
     setLoading(bars.length === 0);
     void fetchFor(inst);
-  }, [fetching, bars.length, fetchFor, inst]);
+  }, [fetching, offline, bars.length, fetchFor, inst]);
+
+  const handleOfflineImport = useCallback((result: OfflineImportResult) => {
+    saveTradeCommands(tradeCommands, symbolRef.current);
+    saveDrawings(symbolRef.current, drawings);
+    requestSeq.current += 1;
+    setOffline(result);
+    setSymbol(result.instrument.symbol);
+    setBars(result.bars);
+    setMeta(result.meta);
+    setTradeCommands(loadTradeCommands(result.instrument.symbol));
+    setDrawings(loadDrawings(result.instrument.symbol));
+    setLoading(false);
+    setFetching(false);
+    setError(null);
+    setReplayActive(false);
+    setReplayPlaying(false);
+    setReplayIndex(0);
+    setClickedBar(null);
+    setActiveTool("cursor");
+    setViewRequest({ mode: "recent", token: Date.now() });
+    showToast({ type: "success", message: `已导入 ${result.bars.length.toLocaleString()} 根 ${intervalLabel(result.intervalMinutes)} K 线 · ${result.meta.skipped} 行异常 · ${result.meta.duplicates} 行重复` });
+  }, [tradeCommands, drawings, showToast]);
 
   /* ---------------- Persistence (per instrument, shared keys) ---------------- */
 
@@ -177,6 +203,7 @@ export default function StandaloneApp() {
       saveDrawings(symbol, drawings);
       saveStoredSymbol(target.symbol);
       requestSeq.current += 1; // invalidate any in-flight request
+      setOffline(null);
       setSymbol(target.symbol);
       setTradeCommands(loadTradeCommands(target.symbol));
       setDrawings(loadDrawings(target.symbol));
@@ -574,7 +601,7 @@ export default function StandaloneApp() {
           </div>
           <div className="brand-text">
             <div className="brand-name">GOLD PA · 回放模拟</div>
-            <div className="brand-sub">5 分钟 · 黄金 / 期货 / A 股 · 回放 / 模拟交易 / 画线</div>
+            <div className="brand-sub">{offline ? `${tfLabel} 本地数据` : "5 分钟"} · 黄金 / 期货 / A 股 · 回放 / 模拟交易 / 画线</div>
           </div>
         </div>
 
@@ -593,28 +620,31 @@ export default function StandaloneApp() {
               <div className="date-chip">
                 <span className="date-dot" />
                 <b>{lastBar!.session_date}</b>
-                <span className="date-range">最近 {bars.length} 根 5 分钟</span>
+                <span className="date-range">{offline ? `${bars[0].session_date} 起 · ` : "最近 "}{bars.length.toLocaleString()} 根 {tfLabel}</span>
               </div>
               <span className="top-bars">{dataSourceLabel(inst)} {meta.endpoint}</span>
             </>
           ) : (
             <span className="top-empty-hint">
-              {loading ? `正在拉取${dataSourceLabel(inst)} 5 分钟 K 线…` : `等待数据 · ${symbol} · 5 分钟`}
+              {loading ? `正在拉取${dataSourceLabel(inst)} 5 分钟 K 线…` : `等待数据 · ${symbol} · ${tfLabel}`}
             </span>
           )}
         </div>
 
         <div className="topbar-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={handleFetch}
-            disabled={fetching || loading}
-            title={`重新从${dataSourceLabel(inst)}拉取最新的 5 分钟 K 线（约 ${marketBarLimit(inst)} 根）`}
-          >
-            <RefreshIcon size={15} className={fetching ? "spin" : ""} />
-            {fetching ? "拉取中…" : "刷新 K 线"}
-          </button>
+          <OfflineImport onImport={handleOfflineImport} />
+          {!offline && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleFetch}
+              disabled={fetching || loading}
+              title={`重新从${dataSourceLabel(inst)}拉取最新的 5 分钟 K 线（约 ${marketBarLimit(inst)} 根）`}
+            >
+              <RefreshIcon size={15} className={fetching ? "spin" : ""} />
+              {fetching ? "拉取中…" : "刷新 K 线"}
+            </button>
+          )}
         </div>
       </header>
 
@@ -664,12 +694,12 @@ export default function StandaloneApp() {
                 <div className="price-head">
                   <div className="price-title-row">
                     <h2 className="symbol-title">{inst.symbol}</h2>
-                    <span className="tf-badge">5M</span>
+                    <span className="tf-badge">{tfLabel}</span>
                     <span className="symbol-sub">
                       {inst.name}
                       {(inst.market === "cn_futures" || inst.market === "a_share") && inst.exchange ? ` · ${inst.exchange}` : ""}
                     </span>
-                    {(inst.market === "cn_futures" || inst.market === "a_share") && (
+                    {(offline || inst.market === "cn_futures" || inst.market === "a_share") && (
                       <span className="futures-badge">{dataSourceLabel(inst)}</span>
                     )}
                     {lastBar?.gold_session && (
@@ -690,21 +720,23 @@ export default function StandaloneApp() {
                   </div>
                   <div className="price-meta">
                     {dataSourceLabel(inst)} {dataEndpoint(inst)} · 最新 {fmtShort(lastBar!.ts)} ·{" "}
-                    {bars.length} 根 5M{bars.length >= marketBarLimit(inst) ? `（上限 ${marketBarLimit(inst)} 根）` : ""}
+                    {bars.length.toLocaleString()} 根 {tfLabel}{!offline && bars.length >= marketBarLimit(inst) ? `（上限 ${marketBarLimit(inst)} 根）` : ""}
                     {meta?.skipped ? ` · 剔除异常 ${meta.skipped} 根` : ""}
                   </div>
                 </div>
                 <div className="chart-header-actions">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm refresh-inline-btn"
-                    onClick={handleFetch}
-                    disabled={fetching}
-                    title={`重新从${dataSourceLabel(inst)}拉取 5 分钟 K 线`}
-                  >
-                    <RefreshIcon size={14} className={fetching ? "spin" : ""} />
-                    {fetching ? "刷新中…" : "手动刷新"}
-                  </button>
+                  {!offline && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm refresh-inline-btn"
+                      onClick={handleFetch}
+                      disabled={fetching}
+                      title={`重新从${dataSourceLabel(inst)}拉取 5 分钟 K 线`}
+                    >
+                      <RefreshIcon size={14} className={fetching ? "spin" : ""} />
+                      {fetching ? "刷新中…" : "手动刷新"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="icon-btn"
@@ -901,8 +933,8 @@ export default function StandaloneApp() {
         <span className="footer-warning">仅供学习与复盘，不构成投资建议</span>
         <span className="footer-meta">
           {hasData && meta
-            ? `${dataSourceLabel(inst)} ${meta.endpoint} · 拉取于 ${fmtShort(new Date(meta.fetchedMs).toISOString())} · 模拟交易与画线保存在本机浏览器`
-            : "TradingVue / 东方财富 5 分钟 K 线 · 单文件离线可打开，数据需联网拉取"}
+            ? `${dataSourceLabel(inst)} ${meta.endpoint} · ${offline ? "导入于" : "拉取于"} ${fmtShort(new Date(meta.fetchedMs).toISOString())} · 模拟交易与画线保存在本机浏览器`
+            : "在线行情 / 本地 CSV 多年数据 · 单文件离线可打开，在线数据需联网拉取"}
         </span>
         <span className="footer-right">Gold Brooks Replay · 单文件版 v1.0.0</span>
       </footer>

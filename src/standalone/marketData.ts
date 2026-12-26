@@ -47,5 +47,6 @@ export function dataSourceLabel(inst: InstrumentInfo): string {
 }
 
 export function dataEndpoint(inst: InstrumentInfo): string {
+  if (inst.provider === "offline_csv") return inst.name;
   return inst.market === "a_share" ? tencentSymbolFor(inst) : `${inst.tradingvue_exchange}:${inst.tradingvue_symbol}`;
 }

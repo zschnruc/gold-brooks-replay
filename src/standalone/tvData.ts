@@ -381,6 +381,8 @@ export function parseTradingVuePayload(payload: unknown, opts: TvParseOptions): 
 export interface RowsToBarsOptions {
   athensGold: boolean;
   nowMs?: number;
+  /** Used only for completeness; offline imports may contain non-5-minute bars. */
+  intervalMinutes?: number;
 }
 
 export function rowsToBars(rows: TvKlineRow[], opts: RowsToBarsOptions): Bar[] {
@@ -418,7 +420,7 @@ export function rowsToBars(rows: TvKlineRow[], opts: RowsToBarsOptions): Bar[] {
     const range = r.high - r.low;
     const sessionDate = r.time.slice(0, 10);
     const goldSession = opts.athensGold ? goldSessionFor(r.time) : futuresSessionFor(r.time);
-    const closeMs = beijingKeyToUtcMs(r.time) + INTERVAL_MINUTES * 60000;
+    const closeMs = beijingKeyToUtcMs(r.time) + (opts.intervalMinutes ?? INTERVAL_MINUTES) * 60000;
     out.push({
       ts: r.time,
       session_date: sessionDate,
