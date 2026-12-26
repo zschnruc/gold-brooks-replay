@@ -1,0 +1,62 @@
+# Gold Brooks · 回放与模拟交易（单文件版）
+
+把 **TradingVue 5 分钟 K 线 + 逐根回放 + 模拟交易 + 手动画线** 打包进**一个 HTML 文件**的轻量交易训练工具。双击用 Chrome / Edge 打开即可使用，不需要后端、不需要联网服务、不依赖其他文件。
+
+直接下载 / 打开仓库根目录的 **[`gold-brooks-replay.html`](./gold-brooks-replay.html)**（约 513 KB，React、Lightweight Charts、JS、CSS 全部内联）。
+
+> 本仓库是独立版本，与带后端、规则标注审核、本地累积库的多品种工作台仓库 [`gold-brooks-workbench`](https://github.com/zschnruc/gold-brooks-workbench) 分开维护，不复用其代码或提交历史。
+
+## 数据来源
+
+- 打开页面或点击「刷新 K 线」时，浏览器**直连 TradingVue** 公共接口：
+  `https://mkt.tradingvue.com/v1/{X|shfe|dce|zce}/other/spechisperiodkline?period=5&begin=-1500&select=date,open,high,low,close,volume,tradeDay&type=min&exempt=0&dtbeocflag=open`
+  一次拉取最近约 1500 根 5 分钟 K 线，只保存在页面内存（不在本地落地 K 线），刷新即重新拉取。
+- 内嵌 TradingVue 覆盖的 **71 个品种**：
+  - 现货黄金 `XAUUSD`（`X:GOLD`，雅典墙钟转北京时间）
+  - 上期所 20 / 大商所 23 / 郑商所 27 个主连（`shfe:au666`、`dce:m666`、`zce:SA666` 等，北京时间）
+- 品种菜单支持搜索，也支持直接输入具体月份合约（如 `RB2705`、`SA2705`、`SA705`，按与工作台相同的规则映射到 `rb2705` / `SA2705`）。
+- TradingVue 不提供的 9 个品种（上期能源、中金所，如 `SC0`、`IF0`）不在本版本内。网络不可达或接口异常时会报错并提供「重试抓取」，不会自动回退其他数据源。
+
+## 功能
+
+- **K 线回放**：点击任意 K 线选起点，逐根 `←/→/空格` 回放，0.5×–8× 调速，`Esc` 退出；回放进行中需先退出才能重新选择起点（防误触）；无未来函数（只绘制回放游标之前的数据）。
+- **模拟交易**（与工作台同一套撮合引擎）：初始资金 100,000、杠杆 1:100；市价 / 限价 / 止损挂单、括号止损止盈、加仓 / 平半 / 反手 / 全部平仓、可拖动图表价位线；持仓 / 订单 / 账户 / 统计面板与 CSV 导出；黄金按 **美元 / 盎司**，国内期货按 **人民币 / 手**；交易命令按品种隔离保存。
+- **手动画线**：8 种工具（趋势线 / 射线 / 水平线 / 垂直线 / 平行通道 / 矩形 / 斐波那契回撤 / 文字），6 色 3 线宽，拖动控制点调整，`Delete` 删除，`Esc` 取消。
+- **其他**：「显示」图层开关（EMA20 / EMA50 / ATR / 成交量 / 时段背景 / 交易标记等）、K 线窗口最大化（铺满视口，再点或 `Esc` 还原）、回放与成交标记。
+- **持久化**：模拟交易命令、画线、图层与上次品种保存在浏览器 `localStorage`（`gold-pa-replay-trading-v2:{SYMBOL}`、`gold-pa-drawings-v1:{SYMBOL}`、`gold-pa-chart-layers-v1`、`gold-pa-instrument-v1`）。`file://` 打开时为该文件独立的本地存储。
+
+## 不包含
+
+- 无 pa_analyzer 规则标注 / 审核队列 / 右侧复盘面板。
+- 无后端服务和 SQLite 本地累积库，无东方财富 / 新浪 / CNBC 多源回退，无自动轮询。
+- 无 GitHub Pages / 在线部署脚本，本身就是一个可离线打开的 HTML。
+
+## 开发与构建
+
+需要 Node.js 20+（原生跑 TS 测试建议 22+）与 npm。
+
+```bash
+npm ci               # 安装依赖
+npm test             # 运行前端逻辑单测（41 项：数据层 10 + 回放模拟交易 23 + 画线数据模型 8）
+npm run build        # tsc --noEmit + vite 构建 + 内联，输出 ./gold-brooks-replay.html
+npm run dev          # 本地开发预览（Vite）
+```
+
+## 目录结构
+
+```
+gold-brooks-replay.html        构建产物：可直接打开的单文件 HTML
+index.html                     页面壳（构建时内联资源）
+vite.config.ts                 Vite 配置（单入口、单 chunk、单 CSS）
+scripts/build-standalone.mjs   构建并把 JS/CSS 内联进单文件 HTML
+src/
+  standalone/
+    main.tsx                   入口
+    StandaloneApp.tsx          单文件版界面（品种 / 刷新 / 回放 / 交易 / 画线 / 最大化）
+    tvData.ts                  直连 TradingVue 抓取与解析、北京时间、时段分类、EMA/ATR、合约映射
+    catalog.ts                 内嵌 71 个 TradingVue 品种目录
+  components/                  ChartPanel / ReplayBar / TradeDock / DrawingToolbar / LayersMenu / InstrumentMenu / Icons
+  lib/                         replayTrading（撮合引擎）/ chartDrawings / chartLayers / format / instruments
+  types.ts  styles.css
+tests/                         node:test 单测（node --test tests/*.test.ts）
+```
