@@ -19,6 +19,7 @@ import {
 import { round2, type TradingResult } from "../lib/replayTrading";
 import type { ChartLayers } from "../lib/chartLayers";
 import { buildSessionBands, type SessionTone } from "../lib/sessionBands";
+import { DEFAULT_PRICE_MARGINS, nextPriceMargins } from "../lib/chartZoom";
 import {
   FIB_LEVELS,
   computeChannelOffset,
@@ -1543,7 +1544,7 @@ export default function ChartPanel({
       },
       rightPriceScale: {
         borderColor: C.border,
-        scaleMargins: { top: 0.12, bottom: 0.1 },
+        scaleMargins: { ...DEFAULT_PRICE_MARGINS },
       },
       leftPriceScale: { visible: false },
       timeScale: {
@@ -1570,8 +1571,16 @@ export default function ChartPanel({
         vertLine: { color: "#C4B9A5", width: 1, style: LineStyle.Dashed, labelBackgroundColor: C.ink },
         horzLine: { color: "#C4B9A5", width: 1, style: LineStyle.Dashed, labelBackgroundColor: C.ink },
       },
-      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+      // vertTouchDrag must stay on so the right price axis can be dragged
+      // vertically with touch (lightweight-charts otherwise treats that gesture
+      // as page scroll and ignores it).
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        axisPressedMouseMove: { time: true, price: true },
+        axisDoubleClickReset: { time: true, price: true },
+      },
     });
     chartRef.current = chart;
 
@@ -1636,6 +1645,48 @@ export default function ChartPanel({
     const onRange = () => scheduleOverlay();
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
 
+    // Wheel over the right price axis zooms the price scale vertically (like
+    // TradingView) instead of zooming the time axis. Drag on the axis and
+    // double-click / double-tap to reset keep working as usual.
+    const isOverPriceAxis = (clientX: number, clientY: number): boolean => {
+      const rect = el.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      let axisW = 0;
+      let timeH = 0;
+      try {
+        axisW = chart.priceScale("right").width();
+        timeH = chart.timeScale().height();
+      } catch {
+        return false;
+      }
+      if (axisW <= 0) return false;
+      return x >= el.clientWidth - axisW - 1 && y <= el.clientHeight - timeH;
+    };
+    const onPriceAxisWheel = (ev: WheelEvent) => {
+      if (!ev.deltaY || !isOverPriceAxis(ev.clientX, ev.clientY)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const scale = chart.priceScale("right");
+      const opts = scale.options();
+      const next = nextPriceMargins(opts.scaleMargins, ev.deltaY < 0 ? "in" : "out");
+      scale.applyOptions({ autoScale: true, scaleMargins: next });
+    };
+    const onPriceAxisDoubleClick = (ev: MouseEvent) => {
+      if (!isOverPriceAxis(ev.clientX, ev.clientY)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      // Restore the default padding (also undoes wheel zoom margins), then let
+      // auto-scale fit the visible bars again.
+      chart.priceScale("right").applyOptions({
+        autoScale: true,
+        scaleMargins: { ...DEFAULT_PRICE_MARGINS },
+      });
+      scheduleOverlay();
+    };
+    el.addEventListener("wheel", onPriceAxisWheel, { passive: false, capture: true });
+    el.addEventListener("dblclick", onPriceAxisDoubleClick, true);
+
     const ro = new ResizeObserver(() => {
       if (!containerRef.current) return;
       const w = containerRef.current.clientWidth;
@@ -1654,6 +1705,8 @@ export default function ChartPanel({
 
     return () => {
       ro.disconnect();
+      el.removeEventListener("wheel", onPriceAxisWheel, { capture: true });
+      el.removeEventListener("dblclick", onPriceAxisDoubleClick, true);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       chart.unsubscribeClick(handleClick);
       chart.unsubscribeCrosshairMove(handleCrosshair);
@@ -1758,6 +1811,12 @@ export default function ChartPanel({
       } else {
         const from = Math.max(0, bars.length - 112);
         chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 3 });
+        // New dataset (symbol switch / leaving replay): drop any custom
+        // price-axis zoom so the fresh series auto-fits its own range.
+        chart.priceScale("right").applyOptions({
+          autoScale: true,
+          scaleMargins: { ...DEFAULT_PRICE_MARGINS },
+        });
       }
     }
     scheduleOverlay();

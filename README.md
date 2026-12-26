@@ -28,6 +28,7 @@
   - 国内期货：**日盘**（09:00–15:00，含 10:15–10:30 小节休与 11:30–13:30 午休，合并为一条色带）、**夜盘**（21:00 起至次日凌晨，按品种实际收盘时间标注，如 23:00 / 01:00 / 02:30）。
   - 现货黄金：**亚盘**（09:00–15:00）、**欧盘**（15:00–21:30 夏令时 / 15:00–22:30 冬令时）、**美盘**（21:30–04:00 夏令时 / 22:30–05:00 冬令时，随美国夏令时切换）。
   - 页头最新 K 线旁显示当前所处时段胶囊，页脚图例对应各时段色块；无行情的盘间休市不着色。
+- **图表缩放 / 拖动**：图区滚轮或双指捏合缩放时间轴、按住拖动平移；**右侧价格轴可按住上下拖动**（桌面鼠标与手机触摸都支持）来拉伸 / 压缩价格坐标，在价格轴上滚动滚轮也能快速缩放价格范围；双击（触摸为双击）价格轴恢复自动缩放与默认边距；时间轴可横向拖动缩放。切换品种或退出回放时价格轴自动恢复默认自适应。
 - **选中 K 线高亮**：点击任意 K 线后，该根 K 线以浅琥珀色细描边柱 + 顶部浅底「已选 K 线 HH:MM」小标签轻轻标出（随缩放 / 平移 / 点击切换实时更新）；仅在挑选回放起点时显示，开始回放后自动隐藏，不再遮挡图表；底部同时给出「从 HH:MM 回放」按钮。
 - **其他**：「显示」图层开关（时段色带与时间标注 / 交易日分隔线 / EMA20 / ATR / 交易标记等）、K 线窗口最大化（再点或 `Esc` 还原）、回放标记。
 - **界面与自适应**：
@@ -48,7 +49,7 @@
 
 ```bash
 npm ci               # 安装依赖
-npm test             # 运行前端逻辑与布局单测（55 项：数据层 10 + 回放模拟交易 23 + 画线数据模型 8 + 时段色带 7 + 响应式布局 5 + 选中高亮 2）
+npm test             # 运行前端逻辑与布局单测（62 项：数据层 10 + 回放模拟交易 23 + 画线数据模型 8 + 时段色带 7 + 响应式布局 5 + 选中高亮 3 + 手动回放 3 + 价格轴缩放 3）
 npm run build        # tsc --noEmit + vite 构建 + 内联，输出 ./gold-brooks-replay.html
 npm run dev          # 本地开发预览（Vite）
 npm run deploy       # 重新构建单文件并把 gold-brooks-replay.html 推到 gh-pages 发布页
@@ -71,7 +72,7 @@ src/
     tvData.ts                  直连 TradingVue 抓取与解析、北京时间、时段分类、EMA/ATR、合约映射
     catalog.ts                 内嵌 71 个 TradingVue 品种目录
   components/                  ChartPanel / ReplayBar / TradeDock / DrawingToolbar / LayersMenu / InstrumentMenu / Icons
-  lib/                         replayTrading（撮合引擎）/ chartDrawings / chartLayers / sessionBands（日盘夜盘、亚欧美盘分组）/ format / instruments
+  lib/                         replayTrading（撮合引擎）/ chartDrawings / chartLayers / sessionBands（日盘夜盘、亚欧美盘分组）/ chartZoom（价格轴缩放）/ format / instruments
   types.ts  styles.css
 tests/                         node:test 单测（node --test tests/*.test.ts；含 responsiveLayout 布局约束回归）
 ```
