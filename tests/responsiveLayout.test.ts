@@ -64,3 +64,18 @@ test("drawing toolbar and status hint share one row", () => {
   assert.match(tools, /className="filter-bar"/);
   assert.match(tools, /<DrawingToolbar/);
 });
+
+test("replay step buttons are enlarged and exit is separated from them on phones", () => {
+  const btn = blockAfter(css, ".replay-btn {");
+  assert.match(btn, /width:\s*34px/);
+  assert.match(btn, /height:\s*34px/);
+  const play = blockAfter(css, ".replay-btn.replay-play {");
+  assert.match(play, /width:\s*36px/);
+  assert.match(play, /height:\s*36px/);
+  const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
+  assert.match(phone, /\.replay-btn\s*\{[^}]*width:\s*40px[^}]*height:\s*40px/s);
+  assert.match(phone, /\.replay-btn\.replay-play\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/s);
+  // Exit sits alone at the far right of row 1; scrubber/readout/speed own row 2.
+  assert.match(phone, /grid-template-areas:\s*\n?\s*"tag transport \. exit"\s*\n?\s*"readout scrub scrub speed"/);
+  assert.match(phone, /\.replay-transport\s*\{[^}]*gap:\s*7px/s);
+});

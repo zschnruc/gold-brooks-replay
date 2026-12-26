@@ -74,8 +74,8 @@ export default function ReplayBar({
         <i /> 回放中
       </span>
       <div className="replay-transport" role="group" aria-label="回放控制">
-        <button type="button" className="replay-btn" onClick={() => onStep(-1)} disabled={index <= 0} title="上一根（←）">
-          <StepBackIcon size={14} />
+        <button type="button" className="replay-btn replay-step" onClick={() => onStep(-1)} disabled={index <= 0} title="上一根（←）" aria-label="上一根">
+          <StepBackIcon size={17} />
         </button>
         <button
           type="button"
@@ -83,10 +83,10 @@ export default function ReplayBar({
           onClick={onTogglePlay}
           title={playing ? "暂停（空格）" : atEnd ? "从头重播（空格）" : "播放（空格）"}
         >
-          {playing ? <PauseIcon size={15} /> : <PlayIcon size={15} />}
+          {playing ? <PauseIcon size={17} /> : <PlayIcon size={17} />}
         </button>
-        <button type="button" className="replay-btn" onClick={() => onStep(1)} disabled={atEnd} title="下一根（→）">
-          <StepForwardIcon size={14} />
+        <button type="button" className="replay-btn replay-step" onClick={() => onStep(1)} disabled={atEnd} title="下一根（→）" aria-label="下一根">
+          <StepForwardIcon size={17} />
         </button>
       </div>
 
@@ -132,7 +132,7 @@ export default function ReplayBar({
         )}
       </div>
 
-      <button type="button" className="replay-exit" onClick={onExit} title="退出回放，恢复全部 K 线（Esc）">
+      <button type="button" className="replay-exit" onClick={onExit} title="退出回放，恢复全部 K 线（Esc）" aria-label="退出回放">
         退出
       </button>
     </div>
