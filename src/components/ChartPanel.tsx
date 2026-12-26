@@ -1089,7 +1089,7 @@ export default function ChartPanel({
             const left = Math.max(0, center - half);
             const right = Math.min(plotRight, center + half);
             if (right - left >= 2) {
-              const tagW = 132;
+              const tagW = 120;
               const tagLeft = Math.max(4, Math.min(Math.max(4, plotRight - tagW - 4), center - tagW / 2));
               picked = { left, width: right - left, tagLeft, time: fmtShort(pickedTs) };
             }
