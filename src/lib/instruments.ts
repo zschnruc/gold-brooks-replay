@@ -1,29 +1,29 @@
-/**
- * Active instrument helpers: URL (`?symbol=AU0`) takes priority over the last
- * selection stored in localStorage; default is spot gold XAUUSD.
- */
+/** Active instrument helpers: URL (`?symbol=AU0`) takes priority over local storage. */
 import type { InstrumentInfo } from "../types";
 
 export const INSTRUMENT_STORAGE_KEY = "gold-pa-instrument-v1";
 export const DEFAULT_INSTRUMENT = "XAUUSD";
 
 const CUSTOM_FUTURES_RE = /^(?:[A-Z]{1,3}0|[A-Z]{1,2}\d{3,4})$/;
-const A_SHARE_RE = /^(?:(?:SH|SZ|BJ)?\d{6})$/;
+const CN_SECURITY_RE = /^(?:(?:SH|SZ|BJ)?\d{6})$/;
+const HK_STOCK_RE = /^HK\d{5}$/;
+const US_STOCK_RE = /^US[A-Z]{1,8}\.(?:OQ|N)$/;
+const SYMBOL_RE = /^[A-Z0-9.]{2,16}$/;
 
 export function normalizeSymbolInput(raw: string): string {
   return String(raw || "").trim().toUpperCase();
 }
 
-/** Custom futures contract or SH / SZ / BJ stock code. */
+/** Custom futures, mainland securities, HK stocks or exchange-qualified US stocks. */
 export function isValidCustomSymbol(raw: string): boolean {
   const symbol = normalizeSymbolInput(raw);
-  return CUSTOM_FUTURES_RE.test(symbol) || A_SHARE_RE.test(symbol);
+  return CUSTOM_FUTURES_RE.test(symbol) || CN_SECURITY_RE.test(symbol) || HK_STOCK_RE.test(symbol) || US_STOCK_RE.test(symbol);
 }
 
 export function loadStoredInstrument(): string {
   try {
     const value = window.localStorage.getItem(INSTRUMENT_STORAGE_KEY);
-    if (value && /^[A-Z0-9]{2,10}$/.test(value)) return value;
+    if (value && SYMBOL_RE.test(value)) return value;
   } catch {
     // ignore storage failures
   }
@@ -42,7 +42,7 @@ export function initialInstrument(): string {
   const raw = new URLSearchParams(window.location.search).get("symbol");
   if (raw) {
     const sym = normalizeSymbolInput(raw);
-    if (/^[A-Z0-9]{2,10}$/.test(sym)) return sym;
+    if (SYMBOL_RE.test(sym)) return sym;
   }
   return loadStoredInstrument();
 }

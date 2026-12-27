@@ -194,9 +194,9 @@ export function fmtQty(n: number | null | undefined): string {
   return String(Math.round(n * 10000) / 10000);
 }
 
-export type MoneyCurrency = "USD" | "CNY";
+export type MoneyCurrency = "USD" | "CNY" | "HKD";
 
-const CURRENCY_SIGN: Record<MoneyCurrency, string> = { USD: "$", CNY: "¥" };
+const CURRENCY_SIGN: Record<MoneyCurrency, string> = { USD: "$", CNY: "¥", HKD: "HK$" };
 
 export function fmtMoney(n: number | null | undefined, currency: MoneyCurrency = "USD", digits = 2): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return "—";

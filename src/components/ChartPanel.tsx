@@ -218,13 +218,13 @@ function roundPrice(v: number): number {
   return Math.round(v * 100) / 100;
 }
 
-/** Money labels follow the paper-account currency (USD for gold, CNY for CN futures). */
+/** Money labels follow the paper-account currency. */
 function tradeMoney(n: number | null | undefined, currency: string | undefined): string {
-  return fmtMoney(n, currency === "CNY" ? "CNY" : "USD");
+  return fmtMoney(n, currency === "CNY" || currency === "HKD" ? currency : "USD");
 }
 
 function tradeMoneySigned(n: number | null | undefined, currency: string | undefined): string {
-  return signedMoney(n, currency === "CNY" ? "CNY" : "USD");
+  return signedMoney(n, currency === "CNY" || currency === "HKD" ? currency : "USD");
 }
 
 export default function ChartPanel({

@@ -9,7 +9,6 @@ interface Props {
   activeInfo?: InstrumentInfo | null;
   busy?: boolean;
   onSelect: (symbol: string) => void;
-  /** Optional copy overrides (used by the standalone replay/trading single-file build). */
   headSub?: string;
   footNote?: string;
 }
@@ -23,6 +22,27 @@ function MarketIcon() {
       <path d="M16 7h3v3" />
     </svg>
   );
+}
+
+function marketTag(market?: string): string | null {
+  const labels: Record<string, string> = {
+    cn_futures: "期货",
+    a_share: "A 股",
+    cn_index: "指数",
+    cn_etf: "ETF",
+    hk_stock: "港股",
+    hk_index: "指数",
+    us_stock: "美股",
+    global_index: "指数",
+  };
+  return market ? labels[market] ?? null : null;
+}
+
+function customDescription(symbol: string): { title: string; detail: string } {
+  if (/^HK\d{5}$/.test(symbol)) return { title: "自定义港股", detail: "港股（腾讯行情 · 仅日线）" };
+  if (/^US[A-Z]{1,8}\.(?:OQ|N)$/.test(symbol)) return { title: "自定义美股", detail: "美股（腾讯行情 · 仅日线）" };
+  if (/^(?:(?:SH|SZ|BJ)?\d{6})$/.test(symbol)) return { title: "自定义沪深北代码", detail: "股票 / ETF（腾讯行情）" };
+  return { title: "自定义合约", detail: "自定义期货合约（自动匹配行情源）" };
 }
 
 export default function InstrumentMenu({ value, instruments, activeInfo, busy = false, onSelect, headSub, footNote }: Props) {
@@ -67,17 +87,14 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
     const q = query.trim().toLowerCase();
     const qUpper = normalizedQuery;
     const filtered = instruments.filter(
-      (i) => i.symbol.includes(qUpper) || i.name.toLowerCase().includes(q) || i.exchange.includes(query.trim())
+      (i) => i.symbol.includes(qUpper) || i.name.toLowerCase().includes(q) || i.exchange.includes(query.trim()) || i.market_label.includes(query.trim()),
     );
     return groupInstruments(filtered);
   }, [instruments, normalizedQuery, query]);
 
-  const customCode =
-    normalizedQuery &&
-    isValidCustomSymbol(normalizedQuery) &&
-    !instruments.some((i) => i.symbol === normalizedQuery)
-      ? normalizedQuery
-      : null;
+  const customCode = normalizedQuery && isValidCustomSymbol(normalizedQuery) && !instruments.some((i) => i.symbol === normalizedQuery) ? normalizedQuery : null;
+  const custom = customCode ? customDescription(customCode) : null;
+  const currentTag = marketTag(current?.market);
 
   const pick = (symbol: string) => {
     if (busy) return;
@@ -94,20 +111,20 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={busy}
-        title="切换行情品种：现货黄金、中国期货或 A 股 5 分钟 K 线"
+        title="切换黄金、期货、股票、ETF 或指数"
       >
         <span className="instrument-trigger-icon"><MarketIcon /></span>
         <b>{value}</b>
         <span className="instrument-trigger-name">{current?.name ?? "选择品种"}</span>
-        {current?.market === "cn_futures" && <span className="instrument-tag">期货</span>}
-        {current?.market === "a_share" && <span className="instrument-tag">A 股</span>}
+        {currentTag && <span className="instrument-tag">{currentTag}</span>}
+        {current?.min_timeframe === 1440 && <span className="instrument-tag">日线</span>}
         <ChevronDownIcon size={12} className={`range-chev ${open ? "open" : ""}`} />
       </button>
       {open && (
         <div className="instrument-pop" role="dialog" aria-label="选择行情品种">
           <div className="instrument-pop-head">
             <b>行情品种</b>
-            <span>{headSub ?? "现货黄金 XAUUSD + 中国期货 5 分钟"}</span>
+            <span>{headSub ?? "黄金 / 期货 / 股票 / ETF / 指数"}</span>
           </div>
           <div className="instrument-search-wrap">
             <input
@@ -119,53 +136,44 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
               onKeyDown={(e) => {
                 if (e.key === "Enter" && customCode) pick(customCode);
               }}
-              placeholder="搜索：600519 / 宁德时代 / RB2705"
-              aria-label="搜索股票、期货品种或合约代码"
+              placeholder="600519 / HK00700 / USIBM.N / RB2705"
+              aria-label="搜索股票、ETF、指数或期货代码"
               spellCheck={false}
             />
           </div>
           <div className="instrument-list">
             {groups.length === 0 && !customCode && (
-              <div className="instrument-empty">没有匹配的品种；可输入 A 股代码（如 600519）或期货合约（如 RB2705）</div>
+              <div className="instrument-empty">可输入 A 股代码、HK 五位代码、US 代码.OQ/.N 或期货合约</div>
             )}
             {groups.map((group) => (
               <div className="instrument-group" key={group.title}>
                 <div className="instrument-group-title">{group.title}</div>
                 {group.items.map((item) => {
                   const active = item.symbol === value;
+                  const tag = marketTag(item.market);
                   return (
-                    <button
-                      key={item.symbol}
-                      type="button"
-                      className={`instrument-item ${active ? "active" : ""}`}
-                      onClick={() => pick(item.symbol)}
-                      aria-pressed={active}
-                    >
+                    <button key={item.symbol} type="button" className={`instrument-item ${active ? "active" : ""}`} onClick={() => pick(item.symbol)} aria-pressed={active}>
                       <span className="instrument-item-code">{item.symbol}</span>
-                      <span className="instrument-item-name">{item.name}</span>
-                      {(item.market === "cn_futures" || item.market === "a_share") && (
-                        <span className="instrument-item-meta">{item.exchange}</span>
-                      )}
+                      <span className="instrument-item-name">{item.name}{item.min_timeframe === 1440 ? " · 日线" : ""}</span>
+                      {tag && <span className="instrument-item-meta">{item.exchange}</span>}
                       {active && <span className="instrument-item-check"><CheckIcon size={12} /></span>}
                     </button>
                   );
                 })}
               </div>
             ))}
-            {customCode && (
+            {customCode && custom && (
               <div className="instrument-group">
-                <div className="instrument-group-title">{/^(?:(?:SH|SZ|BJ)?\d{6})$/.test(customCode) ? "A 股股票" : "自定义合约"}</div>
+                <div className="instrument-group-title">{custom.title}</div>
                 <button type="button" className="instrument-item custom" onClick={() => pick(customCode)}>
                   <span className="instrument-item-code">{customCode}</span>
-                  <span className="instrument-item-name">
-                    {/^(?:(?:SH|SZ|BJ)?\d{6})$/.test(customCode) ? "A 股股票（腾讯行情）" : "自定义期货合约（自动匹配行情源）"}
-                  </span>
+                  <span className="instrument-item-name">{custom.detail}</span>
                 </button>
               </div>
             )}
           </div>
           <div className="instrument-pop-foot">
-            <span>{footNote ?? "期货数据源：TradingVue 期货 / 东方财富期货 / 新浪期货（自动回退，本地累积）"}</span>
+            <span>{footNote ?? "TradingVue：黄金与中国期货；腾讯：股票、ETF 与指数"}</span>
           </div>
         </div>
       )}

@@ -13,6 +13,7 @@ export default function TimeframeBar({ value, sourceMinutes = 5, disabled = fals
       <span className="timeframe-label">周期</span>
       {TIMEFRAMES.map((tf) => {
         const unavailable = tf.minutes < sourceMinutes;
+        const sourceLabel = sourceMinutes >= 1440 ? "日线" : `${sourceMinutes} 分钟`;
         return (
           <button
             key={tf.minutes}
@@ -20,7 +21,7 @@ export default function TimeframeBar({ value, sourceMinutes = 5, disabled = fals
             className={`timeframe-button${value === tf.minutes ? " active" : ""}`}
             aria-pressed={value === tf.minutes}
             disabled={disabled || unavailable}
-            title={unavailable ? `原始数据为 ${sourceMinutes >= 1440 ? "日线" : `${sourceMinutes} 分钟`}，不能还原更细周期` : `切换到${tf.name}`}
+            title={unavailable ? `该品种仅提供${sourceLabel}数据，不能还原更细周期` : `切换到${tf.name}`}
             onClick={() => onChange(tf.minutes)}
           >
             {tf.label}

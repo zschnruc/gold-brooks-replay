@@ -6,7 +6,7 @@ import { paperCurrencyFor, qtyUnitFor } from "../src/lib/replayTrading.ts";
 
 test("A-share shortcuts extend the catalog without changing TradingVue instruments", () => {
   assert.equal(A_SHARE_INSTRUMENTS.length, 20);
-  assert.equal(STANDALONE_INSTRUMENTS.length, 91);
+  assert.equal(STANDALONE_INSTRUMENTS.length, 119);
   assert.equal(STANDALONE_INSTRUMENTS[0].symbol, "XAUUSD");
   assert.equal(resolveInstrument("600519")?.name, "贵州茅台");
   assert.equal(resolveInstrument("AU0")?.market, "cn_futures");

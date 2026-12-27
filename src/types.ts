@@ -18,6 +18,8 @@ export interface InstrumentInfo {
   sina_symbol?: string;
   eastmoney_secid?: string;
   tencent_symbol?: string;
+  /** Smallest native online timeframe; daily-only sources use 1440. */
+  min_timeframe?: number;
   tradingvue_exchange?: string;
   tradingvue_symbol?: string;
   custom?: boolean;

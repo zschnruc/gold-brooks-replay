@@ -30,15 +30,18 @@ export const QTY_UNIT = "盎司";
 
 /** Account currency: international instruments (spot gold) trade in USD,
  *  domestic Chinese futures in CNY. Display-only; the engine math is identical. */
-export type PaperCurrency = "USD" | "CNY";
+export type PaperCurrency = "USD" | "CNY" | "HKD";
 
 export function paperCurrencyFor(market: string | undefined | null): PaperCurrency {
-  return market === "cn_futures" || market === "a_share" ? "CNY" : "USD";
+  if (market === "hk_stock" || market === "hk_index") return "HKD";
+  if (["cn_futures", "a_share", "cn_index", "cn_etf"].includes(market || "")) return "CNY";
+  return "USD";
 }
 
 export function qtyUnitFor(market: string | undefined | null): string {
   if (market === "cn_futures") return "手";
-  if (market === "a_share") return "股";
+  if (["a_share", "cn_etf", "hk_stock", "us_stock"].includes(market || "")) return "股";
+  if (["cn_index", "hk_index", "global_index"].includes(market || "")) return "点";
   return QTY_UNIT;
 }
 

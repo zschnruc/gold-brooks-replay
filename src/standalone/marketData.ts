@@ -1,6 +1,7 @@
 import type { InstrumentInfo } from "../types";
 import { timeframeFor, type TimeframeDefinition } from "./timeframes.ts";
 import { A_SHARE_INSTRUMENTS, resolveAShareInstrument } from "./aShareCatalog.ts";
+import { EXTENDED_INSTRUMENTS, resolveExtendedInstrument } from "./extendedCatalog.ts";
 import { fetchTencentBars, tencentSymbolFor } from "./tencentData.ts";
 import {
   TV_FULL_BARS,
@@ -15,10 +16,10 @@ import {
 export { TV_FULL_BARS, saveStoredSymbol };
 export type MarketDataResult = FetchTvBarsResult;
 
-export const STANDALONE_INSTRUMENTS: InstrumentInfo[] = [...TV_INSTRUMENTS, ...A_SHARE_INSTRUMENTS];
+export const STANDALONE_INSTRUMENTS: InstrumentInfo[] = [...TV_INSTRUMENTS, ...A_SHARE_INSTRUMENTS, ...EXTENDED_INSTRUMENTS];
 
 export function resolveInstrument(rawSymbol: string): InstrumentInfo | null {
-  return resolveTvInstrument(rawSymbol) ?? resolveAShareInstrument(rawSymbol);
+  return resolveTvInstrument(rawSymbol) ?? resolveExtendedInstrument(rawSymbol) ?? resolveAShareInstrument(rawSymbol);
 }
 
 export function initialSymbol(): string {
@@ -36,20 +37,20 @@ export function initialSymbol(): string {
 }
 
 export function marketBarLimit(inst: InstrumentInfo): number {
-  return inst.market === "a_share" ? 320 : TV_FULL_BARS;
+  return inst.provider === "tencent" ? 320 : TV_FULL_BARS;
 }
 
 export function fetchInstrumentBars(inst: InstrumentInfo, timeframe: TimeframeDefinition = timeframeFor(5)): Promise<MarketDataResult> {
-  return inst.market === "a_share"
+  return inst.provider === "tencent"
     ? fetchTencentBars(inst, { limit: marketBarLimit(inst), timeframe })
     : fetchTradingVueBars(inst, { timeframe });
 }
 
 export function dataSourceLabel(inst: InstrumentInfo): string {
-  return inst.market === "a_share" ? "腾讯 A 股" : inst.provider_label;
+  return inst.provider_label;
 }
 
 export function dataEndpoint(inst: InstrumentInfo): string {
   if (inst.provider === "offline_csv") return inst.name;
-  return inst.market === "a_share" ? tencentSymbolFor(inst) : `${inst.tradingvue_exchange}:${inst.tradingvue_symbol}`;
+  return inst.provider === "tencent" ? tencentSymbolFor(inst) : `${inst.tradingvue_exchange}:${inst.tradingvue_symbol}`;
 }

@@ -61,7 +61,7 @@ function errText(e: unknown): string {
 export default function StandaloneApp() {
   const [symbol, setSymbol] = useState<string>(() => initialSymbol());
   const [offline, setOffline] = useState<OfflineImportResult | null>(null);
-  const [timeframe, setTimeframe] = useState<TimeframeMinutes>(5);
+  const [timeframe, setTimeframe] = useState<TimeframeMinutes>(() => resolveInstrument(initialSymbol())?.min_timeframe === 1440 ? 1440 : 5);
   const inst = useMemo<InstrumentInfo>(() => offline?.instrument ?? resolveInstrument(symbol) ?? STANDALONE_INSTRUMENTS[0], [offline, symbol]);
   const tf = timeframeFor(timeframe);
   const tfLabel = tf.label;
@@ -241,8 +241,10 @@ export default function StandaloneApp() {
       saveDrawings(symbolRef.current, drawings);
       saveStoredSymbol(target.symbol);
       requestSeq.current += 1; // invalidate any in-flight request
-      const nextStateKey = stateKeyFor(target.symbol, timeframe);
+      const nextTimeframe = Math.max(timeframe, target.min_timeframe ?? 5) as TimeframeMinutes;
+      const nextStateKey = stateKeyFor(target.symbol, nextTimeframe);
       setOffline(null);
+      setTimeframe(nextTimeframe);
       setSymbol(target.symbol);
       setTradeCommands(loadTradeCommands(nextStateKey));
       setDrawings(loadDrawings(nextStateKey));
@@ -664,7 +666,7 @@ export default function StandaloneApp() {
           </div>
           <div className="brand-text">
             <div className="brand-name">GOLD PA · 回放模拟</div>
-            <div className="brand-sub">{tf.name}{offline ? " 本地数据" : ""} · 黄金 / 期货 / A 股 · 回放 / 模拟交易 / 画线</div>
+            <div className="brand-sub">{tf.name}{offline ? " 本地数据" : ""} · 黄金 / 期货 / 股票 / ETF / 指数 · 回放 / 模拟交易 / 画线</div>
           </div>
         </div>
 
@@ -675,8 +677,8 @@ export default function StandaloneApp() {
             activeInfo={inst}
             busy={loading || fetching}
             onSelect={selectInstrument}
-            headSub="黄金 / 期货 / A 股 · 多周期 K 线直连"
-            footNote="黄金与期货：TradingVue；A 股：腾讯。支持 5 分钟、15 分钟、60 分钟和日线"
+            headSub={`${STANDALONE_INSTRUMENTS.length} 个快捷品种 · 股票 / ETF / 指数 / 期货`}
+            footNote="TradingVue：黄金与中国期货；腾讯：A 股、ETF、指数、港股、美股。港美股及国际指数仅日线"
           />
           {hasData && meta ? (
             <>
@@ -753,7 +755,7 @@ export default function StandaloneApp() {
             </div>
           ) : (
             <>
-              <TimeframeBar value={timeframe} sourceMinutes={offline?.intervalMinutes ?? 5} disabled={fetching} onChange={handleTimeframeChange} />
+              <TimeframeBar value={timeframe} sourceMinutes={offline?.intervalMinutes ?? inst.min_timeframe ?? 5} disabled={fetching} onChange={handleTimeframeChange} />
               <div className="chart-header">
                 <div className="price-head">
                   <div className="price-title-row">
@@ -761,9 +763,9 @@ export default function StandaloneApp() {
                     <span className="tf-badge">{tfLabel}</span>
                     <span className="symbol-sub">
                       {inst.name}
-                      {(inst.market === "cn_futures" || inst.market === "a_share") && inst.exchange ? ` · ${inst.exchange}` : ""}
+                      {inst.market !== "xauusd" && inst.exchange ? ` · ${inst.exchange}` : ""}
                     </span>
-                    {(offline || inst.market === "cn_futures" || inst.market === "a_share") && (
+                    {(offline || inst.market !== "xauusd") && (
                       <span className="futures-badge">{dataSourceLabel(inst)}</span>
                     )}
                     {lastBar?.gold_session && (
@@ -839,7 +841,7 @@ export default function StandaloneApp() {
                 <div className="filter-bar">
                   <div className="filters-left">
                     <span className="muted-small">
-                      逐根回放（点击 K 线选起点） · 模拟交易（初始 100,000 {tradeCurrency === "CNY" ? "元" : "美元"}，杠杆 1:100） · 手动画线按品种保存在本机
+                      逐根回放（点击 K 线选起点） · 模拟交易（初始 100,000 {tradeCurrency === "CNY" ? "元" : tradeCurrency === "HKD" ? "港元" : "美元"}，杠杆 1:100） · 手动画线按品种保存在本机
                     </span>
                   </div>
                   <div className="filters-right">

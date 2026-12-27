@@ -63,7 +63,7 @@ interface Props {
   onResetStats: () => void;
   notify: (type: NotifyType, message: string) => void;
   /** Account currency: USD for spot gold, CNY for Chinese futures. */
-  currency?: "USD" | "CNY";
+  currency?: "USD" | "CNY" | "HKD";
   /** Quantity unit label: 盎司 (oz) for gold, 手 (lots) for futures. */
   qtyUnit?: string;
 }
@@ -1131,7 +1131,7 @@ function PositionRow({
   onClose: (qty: number | null) => void;
   onUpdateBracket: (patch: { stop?: number | null; target?: number | null }) => void;
   notify: (type: NotifyType, message: string) => void;
-  currency?: "USD" | "CNY";
+  currency?: "USD" | "CNY" | "HKD";
   qtyUnit?: string;
 }) {
   const money = (n: number | null | undefined, digits = 2) => fmtMoney(n, currency, digits);

@@ -15,8 +15,14 @@ export interface TencentParseResult {
   code: string | null;
 }
 
-function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100;
+interface TencentParseOptions {
+  priceDecimals?: number;
+  volumeMultiplier?: number;
+}
+
+function roundTo(n: number, decimals = 2): number {
+  const factor = 10 ** decimals;
+  return Math.round((n + Number.EPSILON) * factor) / factor;
 }
 
 export function tencentSymbolFor(inst: Pick<InstrumentInfo, "symbol" | "eastmoney_secid" | "tencent_symbol">): string {
@@ -28,7 +34,10 @@ export function tencentSymbolFor(inst: Pick<InstrumentInfo, "symbol" | "eastmone
 
 export function tencentUrl(inst: Pick<InstrumentInfo, "symbol" | "eastmoney_secid" | "tencent_symbol">, limit = 1500, callback = "m5_data", timeframe: TimeframeDefinition = timeframeFor(5)): string {
   const symbol = tencentSymbolFor(inst);
-  if (!/^(?:sh|sz|bj)\d{6}$/.test(symbol)) throw new Error("该股票未配置腾讯行情代码");
+  if (!/^(?:(?:sh|sz|bj)\d{6}|hk(?:\d{5}|HSI|HSTECH)|us(?:[A-Z]{1,8}\.(?:OQ|N)|DJI|IXIC|INX))$/.test(symbol)) {
+    throw new Error("该品种未配置有效的腾讯行情代码");
+  }
+  if (/^(?:hk|us)/.test(symbol) && timeframe.minutes !== 1440) throw new Error("腾讯港股、美股和国际指数当前仅提供日线");
   const count = Math.max(5, Math.floor(limit));
   const path = timeframe.minutes === 1440 ? "/appstock/app/kline/kline" : TENCENT_KLINE_PATH;
   const range = timeframe.minutes === 1440 ? `${symbol},day,,,${count}` : `${symbol},${timeframe.tencentPeriod},,${count}`;
@@ -44,17 +53,27 @@ export function unwrapTencentPayload(text: string): unknown {
 }
 
 /** Tencent minute rows: YYYYMMDDHHMM; daily rows: YYYY-MM-DD. OHLC order is open, close, high, low. */
-export function parseTencentPayload(payload: unknown, symbol: string, nowMs = Date.now(), timeframe: TimeframeDefinition = timeframeFor(5)): TencentParseResult {
+export function parseTencentPayload(
+  payload: unknown,
+  symbol: string,
+  nowMs = Date.now(),
+  timeframe: TimeframeDefinition = timeframeFor(5),
+  options: TencentParseOptions = {},
+): TencentParseResult {
   if (!payload || typeof payload !== "object") throw new Error("腾讯行情返回内容不是 JSON 对象");
   const body = payload as Record<string, unknown>;
   if (body.code !== 0 && body.code !== "0") throw new Error(`腾讯行情接口返回错误 code=${String(body.code)}`);
   const root = body.data;
-  const stock = root && typeof root === "object" ? (root as Record<string, unknown>)[symbol] : null;
-  if (!stock || typeof stock !== "object") throw new Error("腾讯行情未返回该股票的数据，请检查股票代码");
+  const records = root && typeof root === "object" ? root as Record<string, unknown> : {};
+  const normalizedSymbol = symbol.replace(/^us(DJI|IXIC|INX)$/, "us.$1");
+  const stock = records[symbol] ?? records[normalizedSymbol];
+  if (!stock || typeof stock !== "object") throw new Error("腾讯行情未返回该品种的数据，请检查代码");
   const klines = (stock as Record<string, unknown>)[timeframe.tencentPeriod];
   if (!Array.isArray(klines) || !klines.length) throw new Error(`腾讯行情未返回${timeframe.name} K 线（${timeframe.tencentPeriod} 为空）`);
   const latestAllowed = formatBeijingKey(nowMs + 15 * 60000);
   const byTime = new Map<string, TvKlineRow>();
+  const decimals = options.priceDecimals ?? 2;
+  const volumeMultiplier = options.volumeMultiplier ?? (/^(?:sh|sz|bj)/.test(symbol) ? 100 : 1);
   let skipped = 0;
   let futureSkipped = 0;
   let duplicates = 0;
@@ -82,10 +101,17 @@ export function parseTencentPayload(payload: unknown, symbol: string, nowMs = Da
       continue;
     }
     if (byTime.has(time)) duplicates += 1;
-    byTime.set(time, { time, open: round2(open), high: round2(high), low: round2(low), close: round2(close), volume: round2(volume * 100) });
+    byTime.set(time, {
+      time,
+      open: roundTo(open, decimals),
+      high: roundTo(high, decimals),
+      low: roundTo(low, decimals),
+      close: roundTo(close, decimals),
+      volume: roundTo(volume * volumeMultiplier, 2),
+    });
   }
   const rows = Array.from(byTime.keys()).sort().map((key) => byTime.get(key)!);
-  if (!rows.length) throw new Error("腾讯行情 5 分钟 K 线字段解析失败");
+  if (!rows.length) throw new Error(`腾讯行情${timeframe.name} K 线字段解析失败`);
   return { rows, received: klines.length, skipped, futureSkipped, duplicates, total: null, code: symbol.slice(2) };
 }
 
@@ -111,7 +137,7 @@ function loadTencentScript(url: string, callback: string, timeoutMs: number, sig
     };
     script.onerror = () => {
       cleanup();
-      reject(new Error("无法连接腾讯 A 股行情接口"));
+      reject(new Error("无法连接腾讯行情接口"));
     };
     if (signal?.aborted) return onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -126,7 +152,7 @@ function loadTencentScript(url: string, callback: string, timeoutMs: number, sig
 
 function resultFromPayload(payload: unknown, inst: InstrumentInfo, nowMs: number, timeframe: TimeframeDefinition): FetchTvBarsResult {
   const symbol = tencentSymbolFor(inst);
-  const parsed = parseTencentPayload(payload, symbol, nowMs, timeframe);
+  const parsed = parseTencentPayload(payload, symbol, nowMs, timeframe, { priceDecimals: inst.price_decimals });
   return {
     bars: rowsToBars(parsed.rows, { athensGold: false, nowMs, intervalMinutes: timeframe.minutes }),
     rows: parsed.rows,
