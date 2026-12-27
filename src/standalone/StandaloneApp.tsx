@@ -863,11 +863,6 @@ export default function StandaloneApp() {
 
               <ChartPanel
                 bars={replayBars}
-                swingHighs={[]}
-                swingLows={[]}
-                wedges={[]}
-                annotations={[]}
-                selected={null}
                 trading={trading}
                 onUpdateBracket={updateTradeBracket}
                 onCancelOrder={cancelOrder}
@@ -882,7 +877,6 @@ export default function StandaloneApp() {
                 compactSession={false}
                 replayActive={replayActive}
                 viewRequest={viewRequest}
-                onSelectAnnotation={() => undefined}
                 onBarClick={handleBarClick}
                 pickedBarTs={replayActive ? null : (clickedBar?.ts ?? null)}
                 hintIdle="点击 K 线查看 OHLC 并选择回放起点；上方画线工具可手动画线（选中后可拖动控制点，Delete 删除）；底部模拟交易面板用 BUY / SELL 开仓、挂单、设置止损止盈"

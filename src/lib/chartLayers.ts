@@ -5,14 +5,6 @@
 export interface ChartLayers {
   /** EMA20 line. */
   ema: boolean;
-  /** Rule-based annotation markers (signal arrows, setup/direction text, selected entry/trigger marker). */
-  annotations: boolean;
-  /** Selected annotation horizontal price lines (trigger/entry/stop/T1/T2) + risk/reward bands. */
-  levels: boolean;
-  /** Confirmed swing highs / lows (3 bars each side). */
-  swings: boolean;
-  /** Wedge trend-line connections. */
-  wedges: boolean;
   /** Intraday session shading + labels: CN futures day/night; spot gold Asian/European/US. */
   sessionBands: boolean;
   /** Trading-day separator lines and date labels. */
@@ -31,10 +23,6 @@ export const CHART_LAYERS_KEY = "gold-pa-chart-layers-v1";
 
 export const DEFAULT_CHART_LAYERS: ChartLayers = {
   ema: true,
-  annotations: true,
-  levels: true,
-  swings: false,
-  wedges: true,
   sessionBands: true,
   sessions: true,
   tradeMarks: true,
@@ -57,15 +45,6 @@ export const CHART_LAYER_GROUPS: ChartLayerGroup[] = [
   {
     title: "指标",
     items: [{ key: "ema", label: "EMA20", hint: "20 周期指数移动均线" }],
-  },
-  {
-    title: "分析标注",
-    items: [
-      { key: "annotations", label: "规则标注标记", hint: "信号箭头、结构/方向文字、入场触发标记" },
-      { key: "levels", label: "选中标注价位线", hint: "触发 / 入场 / 止损 / T1 / T2 与盈亏色带" },
-      { key: "swings", label: "摆动点", hint: "左右各 3 根确认的高低点" },
-      { key: "wedges", label: "楔形连线", hint: "楔形趋势连线" },
-    ],
   },
   {
     title: "时段",

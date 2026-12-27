@@ -31,10 +31,9 @@ import {
   type DrawingPoint,
   type DrawingTool,
 } from "../lib/chartDrawings";
-import type { Annotation, Bar, SwingPoint, Wedge } from "../types";
+import type { Bar } from "../types";
 import {
   barTimeSec,
-  directionCN,
   fmtClock,
   fmtDateTime,
   fmtMoney,
@@ -48,10 +47,8 @@ import {
   fmtShort,
   fmtYear,
   sessionLabel,
-  setupShort,
   signedMoney,
   signedPct,
-  statusCN,
 } from "../lib/format";
 
 const C = {
@@ -62,12 +59,7 @@ const C = {
   bull: "#C94B3C",
   bear: "#1F8A70",
   ema: "#B2863B",
-  amber: "#C58A2B",
-  rejected: "#9C9589",
-  expired: "#B7AFA1",
   ink: "#1D1B18",
-  blue: "#3B6FA1",
-  swing: "#B9AD98",
   tradeSl: "#B0693C",
   tradeTp: "#3B6FA1",
   tradeOrder: "#B2863B",
@@ -109,8 +101,6 @@ interface OverlayState {
   picked: { left: number; width: number; tagLeft: number; time: string } | null;
   /** Bottom of the plot area (above the time axis), used to size session bands. */
   plotBottom: number;
-  risk: Band | null;
-  reward: Band | null;
   tradeRisk: Band | null;
   tradeReward: Band | null;
   tradeLines: OverlayLine[];
@@ -130,11 +120,6 @@ interface LineDrag {
 
 interface Props {
   bars: Bar[];
-  swingHighs: SwingPoint[];
-  swingLows: SwingPoint[];
-  wedges: Wedge[];
-  annotations: Annotation[];
-  selected: Annotation | null;
   /** Paper trading state evaluated at the current replay cursor. */
   trading: TradingResult | null;
   onUpdateBracket: (patch: { stop?: number | null; target?: number | null }) => void;
@@ -155,11 +140,10 @@ interface Props {
   /** In replay mode, stepping one bar keeps the user's current zoom/pan instead of resetting the view. */
   replayActive: boolean;
   viewRequest: { mode: "recent" | "all"; token: number } | null;
-  onSelectAnnotation: (id: number | null) => void;
   onBarClick: (bar: Bar) => void;
   /** Timestamp of the clicked K-line (replay-start pick); highlighted on the chart. */
   pickedBarTs?: string | null;
-  /** Optional idle hint override (standalone build has no annotation review). */
+  /** Optional idle hint override. */
   hintIdle?: string;
 }
 
@@ -167,27 +151,6 @@ interface TimeMap {
   toPlot: (realSec: number) => UTCTimestamp | null;
   toReal: (plotSec: number) => number;
   barByPlot: Map<number, Bar>;
-}
-
-function markerColor(a: Annotation): string {
-  if (a.status === "pending") return C.amber;
-  if (a.status === "confirmed") return a.direction === "long" ? C.bull : C.bear;
-  if (a.status === "rejected") return C.rejected;
-  return C.expired;
-}
-
-function markerSetupShort(code: string): string {
-  if (code === "WEDGE_BOTTOM") return "楔底";
-  if (code === "WEDGE_TOP") return "楔顶";
-  return setupShort(code);
-}
-
-function markerText(a: Annotation, isSelected: boolean): string {
-  const base = `${markerSetupShort(a.setup_code)} ${a.direction === "long" ? "多" : "空"}`;
-  const prefix = isSelected ? "● " : "";
-  if (a.status === "rejected") return `${prefix}✕ ${base}`;
-  if (a.status === "expired") return `${prefix}${base} 过期`;
-  return `${prefix}${base}`;
 }
 
 function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -230,11 +193,6 @@ function tradeMoneySigned(n: number | null | undefined, currency: string | undef
 
 export default function ChartPanel({
   bars,
-  swingHighs,
-  swingLows,
-  wedges,
-  annotations,
-  selected,
   trading,
   onUpdateBracket,
   onCancelOrder,
@@ -249,7 +207,6 @@ export default function ChartPanel({
   compactSession,
   replayActive,
   viewRequest,
-  onSelectAnnotation,
   onBarClick,
   pickedBarTs = null,
   hintIdle,
@@ -258,8 +215,6 @@ export default function ChartPanel({
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const emaRef = useRef<ISeriesApi<"Line"> | null>(null);
-  const wedgeSeriesRef = useRef<ISeriesApi<"Line">[]>([]);
-  const priceLinesRef = useRef<IPriceLine[]>([]);
   const tradePriceLinesRef = useRef<IPriceLine[]>([]);
   const overlayRafRef = useRef<number | null>(null);
   const datasetKeyRef = useRef<string>("");
@@ -272,17 +227,11 @@ export default function ChartPanel({
 
   const barsRef = useRef(bars);
   barsRef.current = bars;
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
-  const annotationsRef = useRef(annotations);
-  annotationsRef.current = annotations;
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const tradingRef = useRef<TradingResult | null>(trading);
   tradingRef.current = trading;
   const dragRef = useRef<LineDrag | null>(null);
-  const onSelectRef = useRef(onSelectAnnotation);
-  onSelectRef.current = onSelectAnnotation;
   const onBarClickRef = useRef(onBarClick);
   onBarClickRef.current = onBarClick;
   const onUpdateBracketRef = useRef(onUpdateBracket);
@@ -291,12 +240,10 @@ export default function ChartPanel({
   onCancelOrderRef.current = onCancelOrder;
   const onModifyOrderRef = useRef(onModifyOrder);
   onModifyOrderRef.current = onModifyOrder;
-  const replayActiveRef = useRef(replayActive);
-  replayActiveRef.current = replayActive;
 
   // In a session-only view, map the visible bars onto a continuous timeline so
   // hidden sessions do not leave huge empty gaps while keeping real timestamps
-  // for axis labels, tooltips and annotations.
+  // for axis labels and tooltips.
   const timeMapCacheRef = useRef<{
     bars: Bar[];
     compact: boolean;
@@ -340,8 +287,6 @@ export default function ChartPanel({
     sessionBands: [],
     picked: null,
     plotBottom: 0,
-    risk: null,
-    reward: null,
     tradeRisk: null,
     tradeReward: null,
     tradeLines: [],
@@ -1125,40 +1070,6 @@ export default function ChartPanel({
       }
     }
 
-    let risk: OverlayState["risk"] = null;
-    let reward: OverlayState["reward"] = null;
-    const sel = selectedRef.current;
-    if (sel && lv.levels) {
-      const plotTime = timeMapRef.current.toPlot(barTimeSec(sel.signal_bar_ts));
-      const rawX = plotTime === null ? null : ts.timeToCoordinate(plotTime);
-      const x = rawX === null ? 0 : Number(rawX);
-      const left = Math.max(0, Math.min(width - 6, x));
-      const right = Math.max(left, width - 74);
-      const entryPrice = sel.entry_price ?? sel.entry_trigger;
-      const rawYEntry = series.priceToCoordinate(entryPrice);
-      const rawYStop = series.priceToCoordinate(sel.stop_price);
-      const rawYT1 = series.priceToCoordinate(sel.target_1);
-      const yEntry = rawYEntry === null ? null : Number(rawYEntry);
-      const yStop = rawYStop === null ? null : Number(rawYStop);
-      const yT1 = rawYT1 === null ? null : Number(rawYT1);
-      if (yEntry !== null && yStop !== null) {
-        risk = {
-          left,
-          width: Math.max(0, right - left),
-          top: Math.min(yEntry, yStop),
-          height: Math.max(0, Math.abs(yEntry - yStop)),
-        };
-      }
-      if (yEntry !== null && yT1 !== null) {
-        reward = {
-          left,
-          width: Math.max(0, right - left),
-          top: Math.min(yEntry, yT1),
-          height: Math.max(0, Math.abs(yEntry - yT1)),
-        };
-      }
-    }
-
     // Paper trading overlays: position bands, entry / stop / target / order tags.
     let tradeRisk: Band | null = null;
     let tradeReward: Band | null = null;
@@ -1279,7 +1190,7 @@ export default function ChartPanel({
       lastTop = t;
     }
 
-    setOverlay({ separators: seps, sessionBands: bands, picked, plotBottom, risk, reward, tradeRisk, tradeReward, tradeLines, width, height });
+    setOverlay({ separators: seps, sessionBands: bands, picked, plotBottom, tradeRisk, tradeReward, tradeLines, width, height });
   }, [getStageMetrics]);
 
   const scheduleOverlay = useCallback(() => {
@@ -1635,22 +1546,6 @@ export default function ChartPanel({
       const bar = timeMapRef.current.barByPlot.get(Number(param.time));
       if (!bar) return;
       onBarClickRef.current(bar);
-      // In replay mode a click repositions the replay head; do not jump the view
-      // to an annotation on that bar (which would fight the replay pan logic).
-      if (replayActiveRef.current) return;
-      const hits = annotationsRef.current.filter(
-        (a) => a.signal_bar_ts === bar.ts || a.entry_bar_ts === bar.ts
-      );
-      if (hits.length) {
-        const current = selectedRef.current;
-        const chosen =
-          hits.find((a) => a.id === current?.id) ||
-          hits.find((a) => a.status === "pending") ||
-          hits[0];
-        onSelectRef.current(chosen.id);
-      } else if (selectedRef.current) {
-        onSelectRef.current(null);
-      }
     };
     chart.subscribeClick(handleClick);
 
@@ -1748,8 +1643,6 @@ export default function ChartPanel({
       chartRef.current = null;
       candleRef.current = null;
       emaRef.current = null;
-      wedgeSeriesRef.current = [];
-      priceLinesRef.current = [];
       tradePriceLinesRef.current = [];
     };
   }, [scheduleOverlay]);
@@ -1890,62 +1783,13 @@ export default function ChartPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewRequest?.token]);
 
-  // Scatter markers (annotations + selected entry marker + optional swings).
+  // Paper trade fill markers: entries as arrows, exits as P&L circles.
   const applyMarkers = useCallback(() => {
     const candle = candleRef.current;
     if (!candle) return;
     const markers: SeriesMarker<Time>[] = [];
     const lv = layers;
 
-    if (lv.annotations) {
-      for (const a of annotations) {
-        const isSel = selected?.id === a.id;
-        const compact = denseView && !isSel;
-        const time = timeMap.toPlot(barTimeSec(a.signal_bar_ts));
-        if (time === null) continue;
-        markers.push({
-          time,
-          position: a.direction === "long" ? "belowBar" : "aboveBar",
-          shape: a.status === "rejected" || a.status === "expired" ? "circle" : a.direction === "long" ? "arrowUp" : "arrowDown",
-          color: markerColor(a),
-          text: compact ? "" : markerText(a, isSel),
-          size: isSel ? 1.35 : compact ? 0.55 : 0.95,
-        });
-      }
-
-      if (selected) {
-        const entryTime = selected.entry_bar_ts;
-        if (entryTime) {
-          const plot = timeMap.toPlot(barTimeSec(entryTime));
-          if (plot !== null) {
-            const entryPrice = selected.entry_price ?? selected.entry_trigger;
-            markers.push({
-              time: plot,
-              position: selected.direction === "long" ? "belowBar" : "aboveBar",
-              shape: selected.direction === "long" ? "arrowUp" : "arrowDown",
-              color: C.ink,
-              text: `入场 ${fmtPlainPrice(entryPrice)}`,
-              size: 1.15,
-            });
-          }
-        } else {
-          // Not triggered yet: show a small trigger marker on the signal bar.
-          const plot = timeMap.toPlot(barTimeSec(selected.signal_bar_ts));
-          if (plot !== null) {
-            markers.push({
-              time: plot,
-              position: selected.direction === "long" ? "belowBar" : "aboveBar",
-              shape: "circle",
-              color: C.ink,
-              text: `触发 ${fmtPlainPrice(selected.entry_trigger)}`,
-              size: 1.0,
-            });
-          }
-        }
-      }
-    }
-
-    // Paper trade fills: entries as arrows, exits as P&L circles.
     if (trading && lv.tradeMarks) {
       for (const f of trading.fills) {
         const plot = timeMap.toPlot(barTimeSec(f.bar_ts));
@@ -1983,117 +1827,14 @@ export default function ChartPanel({
       }
     }
 
-    if (lv.swings) {
-      for (const p of swingHighs) {
-        const plot = timeMap.toPlot(barTimeSec(p.ts));
-        if (plot === null) continue;
-        markers.push({
-          time: plot,
-          position: "aboveBar",
-          shape: "circle",
-          color: C.swing,
-          text: "",
-          size: 0.55,
-        });
-      }
-      for (const p of swingLows) {
-        const plot = timeMap.toPlot(barTimeSec(p.ts));
-        if (plot === null) continue;
-        markers.push({
-          time: plot,
-          position: "belowBar",
-          shape: "circle",
-          color: C.swing,
-          text: "",
-          size: 0.55,
-        });
-      }
-    }
-
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     candle.setMarkers(markers);
     scheduleOverlay();
-  }, [annotations, selected, trading, layers, swingHighs, swingLows, denseView, timeMap, scheduleOverlay]);
+  }, [trading, layers, denseView, timeMap, scheduleOverlay]);
 
   useEffect(() => {
     applyMarkers();
   }, [applyMarkers]);
-
-  // Wedge lines as lightweight line series.
-  useEffect(() => {
-    const chart = chartRef.current;
-    if (!chart) return;
-    for (const s of wedgeSeriesRef.current) {
-      try {
-        chart.removeSeries(s);
-      } catch {
-        // series may already be removed with chart
-      }
-    }
-    wedgeSeriesRef.current = [];
-    if (!layers.wedges) return;
-    for (const w of wedges) {
-      if (!w.points || w.points.length < 2) continue;
-      const line = chart.addLineSeries({
-        color: w.type === "WEDGE_BOTTOM" ? "#B2863B" : "#A36D2C",
-        lineWidth: 1 as LineWidth,
-        lineStyle: LineStyle.Dashed,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        crosshairMarkerVisible: false,
-        autoscaleInfoProvider: () => null,
-      });
-      const pts = w.points
-        .flatMap((p) => {
-          const time = timeMap.toPlot(barTimeSec(p.ts));
-          return time === null ? [] : [{ time, value: p.price }];
-        })
-        .sort((a, b) => Number(a.time) - Number(b.time));
-      if (pts.length < 2) {
-        chart.removeSeries(line);
-        continue;
-      }
-      line.setData(pts);
-      wedgeSeriesRef.current.push(line);
-    }
-    scheduleOverlay();
-  }, [wedges, layers.wedges, timeMap, scheduleOverlay]);
-
-  // Selected annotation horizontal price lines.
-  useEffect(() => {
-    const candle = candleRef.current;
-    if (!candle) return;
-    for (const line of priceLinesRef.current) {
-      try {
-        candle.removePriceLine(line);
-      } catch {
-        // ignore
-      }
-    }
-    priceLinesRef.current = [];
-    if (selected && layers.levels) {
-      const dirColor = selected.direction === "long" ? C.bull : C.bear;
-      const add = (price: number, title: string, color: string, style: LineStyle, width: LineWidth) => {
-        const line = candle.createPriceLine({
-          price,
-          color,
-          lineWidth: width,
-          lineStyle: style,
-          axisLabelVisible: true,
-          title,
-        });
-        priceLinesRef.current.push(line);
-      };
-      add(selected.target_2, `T2 ${fmtPlainPrice(selected.target_2)}`, "#8AA8C2", LineStyle.Dotted, 1);
-      add(selected.target_1, `T1 ${fmtPlainPrice(selected.target_1)}`, C.blue, LineStyle.Dashed, 1);
-      add(selected.entry_trigger, `触发 ${fmtPlainPrice(selected.entry_trigger)}`, dirColor, LineStyle.Dotted, 1);
-      if (selected.entry_price !== null && selected.entry_price !== selected.entry_trigger) {
-        add(selected.entry_price, `入场 ${fmtPlainPrice(selected.entry_price)}`, C.ink, LineStyle.Solid, 2);
-      }
-      add(selected.stop_price, `止损 ${fmtPlainPrice(selected.stop_price)}`, "#8C8578", LineStyle.Dashed, 1);
-    }
-    scheduleOverlay();
-  }, [selected, layers.levels, scheduleOverlay]);
 
   // Paper trading price lines: position entry / stop / target and working orders.
   const draggingKind = drag?.kind ?? null;
@@ -2157,26 +1898,6 @@ export default function ChartPanel({
   useEffect(() => {
     scheduleOverlay();
   }, [pickedBarTs, scheduleOverlay]);
-
-  // Pan to selected annotation if it is outside the current viewport.
-  useEffect(() => {
-    if (!selected) return;
-    const chart = chartRef.current;
-    if (!chart) return;
-    const idx = bars.findIndex((b) => b.ts === selected.signal_bar_ts);
-    if (idx < 0) return;
-    const range = chart.timeScale().getVisibleLogicalRange();
-    const span = range ? Math.max(50, range.to - range.from) : 112;
-    const outOfView = !range || idx < range.from + 4 || idx > range.to - 4;
-    if (outOfView) {
-      chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, idx - span * 0.58),
-        to: Math.min(bars.length, idx + span * 0.42),
-      });
-    }
-    scheduleOverlay();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id]);
 
   const hoverStyle = hover
     ? {
@@ -2257,28 +1978,6 @@ export default function ChartPanel({
               <i>{overlay.picked.time}</i>
             </div>
           </>
-        )}
-        {overlay.reward && (
-          <div
-            className="band band-reward"
-            style={{
-              left: `${overlay.reward.left}px`,
-              top: `${overlay.reward.top}px`,
-              width: `${overlay.reward.width}px`,
-              height: `${overlay.reward.height}px`,
-            }}
-          />
-        )}
-        {overlay.risk && (
-          <div
-            className="band band-risk"
-            style={{
-              left: `${overlay.risk.left}px`,
-              top: `${overlay.risk.top}px`,
-              width: `${overlay.risk.width}px`,
-              height: `${overlay.risk.height}px`,
-            }}
-          />
         )}
         {overlay.tradeReward && (
           <div
@@ -2370,13 +2069,9 @@ export default function ChartPanel({
           ? "画线中：在图表上点击放置锚点（趋势线/射线/矩形/斐波那契 2 点，平行通道 3 点，文字单击后输入），Esc 取消；完成后回光标模式，可拖动控制点修改、Delete 删除选中画线"
           : replayActive
             ? "回放中：点击 K 线仅选择信号 K 线（需先退出回放才能重新选择回放起点，避免误触）；底部 BUY/SELL 市价开仓，拖动图中止损 / 止盈 / 挂单线改价；空格播放/暂停，Esc 退出"
-            : (hintIdle ?? "点击 K 线查看 OHLC 并选择信号 K 线，也可从该根开始回放；点击标注标记进入审核；上方画线工具可手动画线（选中后可拖动控制点，Delete 删除）")}
+            : (hintIdle ?? "点击 K 线查看 OHLC 并可从该根开始回放；上方画线工具可手动画线（选中后可拖动控制点，Delete 删除）")}
         {compactSession ? " · 时段连续视图（已压缩非所选时段空白，刻度为真实北京时间）" : ""}
       </div>
     </div>
   );
-}
-
-export function annotationStatusText(a: Annotation): string {
-  return `${statusCN(a.status)} · ${directionCN(a.direction)}`;
 }
