@@ -34,6 +34,10 @@ export function fmtShort(ts: string | null | undefined): string {
 
 export function fmtDateTime(ts: string | number | Date | null | undefined): string {
   if (!ts) return "—";
+  if (typeof ts === "string") {
+    const wallTime = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/.exec(ts);
+    if (wallTime) return `${wallTime[1]} ${wallTime[2]}`;
+  }
   const p = parts(ts);
   return `${p.y}-${p.mo}-${p.d} ${p.h}:${p.mi}`;
 }
