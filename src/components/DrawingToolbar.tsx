@@ -151,12 +151,13 @@ export default function DrawingToolbar({
             key={c}
             type="button"
             className={`drawing-color ${color === c ? "active" : ""}`}
-            style={{ background: c }}
             onClick={() => onColorChange(c)}
             aria-label={`颜色 ${c}`}
             aria-pressed={color === c}
             title={`画线颜色 ${c}`}
-          />
+          >
+            <span className="drawing-color-dot" style={{ background: c }} />
+          </button>
         ))}
       </div>
       <div className="drawing-widths" role="group" aria-label="线宽">

@@ -40,10 +40,10 @@ export function marketBarLimit(inst: InstrumentInfo): number {
   return inst.provider === "tencent" ? 320 : TV_FULL_BARS;
 }
 
-export function fetchInstrumentBars(inst: InstrumentInfo, timeframe: TimeframeDefinition = timeframeFor(5)): Promise<MarketDataResult> {
+export function fetchInstrumentBars(inst: InstrumentInfo, timeframe: TimeframeDefinition = timeframeFor(5), signal?: AbortSignal): Promise<MarketDataResult> {
   return inst.provider === "tencent"
-    ? fetchTencentBars(inst, { limit: marketBarLimit(inst), timeframe })
-    : fetchTradingVueBars(inst, { timeframe });
+    ? fetchTencentBars(inst, { limit: marketBarLimit(inst), timeframe, signal })
+    : fetchTradingVueBars(inst, { timeframe, signal });
 }
 
 export function dataSourceLabel(inst: InstrumentInfo): string {

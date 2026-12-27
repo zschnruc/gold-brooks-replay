@@ -82,13 +82,23 @@ function fmtHm(totalMin: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
+export interface SessionBandOptions {
+  intervalMinutes?: number;
+  /** True when bar.ts is the bar close stamp; false when it is the bar open stamp. */
+  barEnd?: boolean;
+  marketMode?: string;
+}
+
 /**
  * Group bars into continuous intraday session bands.
  * Bars with a null `gold_session` (盘间休市) are skipped and break the band.
+ * Without opts, legacy inference applies (futures day/night treated as bar-end, gold bar-start, 5m width).
  */
-export function buildSessionBands(bars: Bar[]): SessionBand[] {
+export function buildSessionBands(bars: Bar[], opts?: SessionBandOptions): SessionBand[] {
   const out: SessionBand[] = [];
-  const gapMs = SESSION_BRIDGE_GAP_MIN * 60 * 1000;
+  const intervalMinutes = opts?.intervalMinutes && opts.intervalMinutes > 0 ? opts.intervalMinutes : SESSION_BAR_MIN;
+  // Cover morning (15m) and lunch (120m) breaks inside a session-day without bridging overnight gaps.
+  const bridgeMs = Math.max(SESSION_BRIDGE_GAP_MIN, intervalMinutes + 150) * 60 * 1000;
   let current: { tone: SessionTone; startIdx: number; endIdx: number } | null = null;
 
   const flush = () => {
@@ -97,14 +107,15 @@ export function buildSessionBands(bars: Bar[]): SessionBand[] {
     const firstTs = bars[startIdx].ts;
     const lastTs = bars[endIdx].ts;
     const futures = isFuturesTone(tone);
-    // Futures stamps are bar END (shift start back one bar); gold stamps are bar START (shift end forward).
-    const startMin = hmToMin(firstTs.slice(11, 16)) - (futures ? SESSION_BAR_MIN : 0);
-    const endMin = hmToMin(lastTs.slice(11, 16)) + (futures ? 0 : SESSION_BAR_MIN);
+    const barEnd = opts?.barEnd !== undefined ? opts.barEnd : futures;
+    const firstMin = hmToMin(firstTs.slice(11, 16));
+    const lastBarEndMin = hmToMin(lastTs.slice(11, 16)) + (barEnd ? 0 : intervalMinutes);
+    const startMin = barEnd ? firstMin - intervalMinutes : firstMin;
     out.push({
       key: `${tone}-${startIdx}-${endIdx}`,
       tone,
       label: SESSION_BAND_META[tone].label,
-      timeRange: `${fmtHm(startMin)}–${fmtHm(endMin)}`,
+      timeRange: `${fmtHm(startMin)}–${fmtHm(lastBarEndMin)}`,
       startIdx,
       endIdx,
     });
@@ -121,7 +132,7 @@ export function buildSessionBands(bars: Bar[]): SessionBand[] {
       const prevMs = beijingKeyMs(bars[current.endIdx].ts);
       const nextMs = beijingKeyMs(bars[i].ts);
       const gap = nextMs - prevMs;
-      if (Number.isFinite(gap) && gap >= 0 && gap <= gapMs) {
+      if (Number.isFinite(gap) && gap >= 0 && gap <= bridgeMs) {
         current.endIdx = i;
         continue;
       }

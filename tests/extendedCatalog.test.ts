@@ -24,7 +24,7 @@ test("custom HK and exchange-qualified US symbols resolve safely", () => {
   const hk = resolveExtendedInstrument("hk09988")!;
   const us = resolveExtendedInstrument("USIBM.N")!;
   assert.equal(hk.tencent_symbol, "hk09988");
-  assert.equal(us.tencent_symbol, "USIBM.N");
+  assert.equal(us.tencent_symbol, "usIBM.N");
   assert.equal(us.custom, true);
   assert.equal(isValidCustomSymbol("HK00700"), true);
   assert.equal(isValidCustomSymbol("USIBM.N"), true);

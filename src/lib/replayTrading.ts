@@ -1,5 +1,8 @@
 import type { Bar } from "../types";
 
+export { paperSpecFor } from "./paperSpec.ts";
+export type { PaperSpec } from "./paperSpec.ts";
+
 /**
  * TradingView-style replay paper trading engine (deterministic).
  *
@@ -20,13 +23,26 @@ import type { Bar } from "../types";
 export type Side = "buy" | "sell";
 export type OrderKind = "market" | "limit" | "stop";
 export type PendingKind = "limit" | "stop";
-export type FillReason = "market" | "limit" | "stop" | "close" | "manual" | "order" | "reverse" | "sl" | "tp";
-export type CloseReason = "manual" | "sl" | "tp" | "order" | "reverse";
+export type FillReason =
+  | "market"
+  | "limit"
+  | "stop"
+  | "close"
+  | "manual"
+  | "order"
+  | "reverse"
+  | "sl"
+  | "tp"
+  | "liquidation";
+export type CloseReason = "manual" | "sl" | "tp" | "order" | "reverse" | "liquidation";
 
 export const PAPER_INITIAL_BALANCE = 100000;
 export const PAPER_LEVERAGE = 100;
 export const QTY_PRESETS = [1, 10, 50, 100];
 export const QTY_UNIT = "盎司";
+
+/** Maintenance margin ratio: positions are force-closed below 50% of initial margin. */
+export const MAINTENANCE_MARGIN_RATIO = 0.5;
 
 /** Account currency: international instruments (spot gold) trade in USD,
  *  domestic Chinese futures in CNY. Display-only; the engine math is identical. */
@@ -45,7 +61,34 @@ export function qtyUnitFor(market: string | undefined | null): string {
   return QTY_UNIT;
 }
 
+export interface TradingSpec {
+  currency: PaperCurrency;
+  qtyUnit: string;
+  multiplier: number;
+  leverage: number;
+  lotSize: number;
+  shortable: boolean;
+  tPlus: number;
+  priceDecimals: number;
+}
+
+export interface TradingOptions {
+  currency?: PaperCurrency;
+  spec?: TradingSpec;
+  multiplier?: number;
+  leverage?: number;
+  lotSize?: number;
+  shortable?: boolean;
+  tPlus?: number;
+  priceDecimals?: number;
+}
+
+export type TradingEvaluator = ((cursorIndex: number) => TradingResult) & {
+  updateCommands?: (next: TradeCommand[]) => void;
+};
+
 const EPS = 1e-9;
+const MARGIN_EPS = 1e-6;
 
 export interface TradeCommand {
   id: string;
@@ -80,6 +123,8 @@ export interface TradeFill {
   /** Side of the position this fill belongs to (entry: opened side, exit: closed side). */
   position_side: Side;
   order_id?: string;
+  /** Monotonic position instance id; distinguishes positions opened on the same bar. */
+  posId?: number;
 }
 
 export interface ClosedTrade {
@@ -156,6 +201,7 @@ export interface SideStat {
   win_rate: number | null;
   net_pnl: number;
   total_r: number;
+  rCount: number;
   avg_r: number | null;
 }
 
@@ -200,6 +246,7 @@ export interface TradingResult {
   last_price: number | null;
   last_bar_ts: string | null;
   cursor_index: number;
+  last_rejection?: string | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -210,12 +257,24 @@ export function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+export function roundPrice(n: number, decimals = 2): number {
+  const factor = 10 ** decimals;
+  return Math.round((n + Number.EPSILON) * factor) / factor;
+}
+
 export function roundQty(n: number): number {
   return Math.round((n + Number.EPSILON) * 10000) / 10000;
 }
 
 function sessionKey(bar: Bar): string {
   return bar.gold_session ?? "other";
+}
+
+function barSessionDate(bar: Bar): string {
+  if (bar.session_date) return bar.session_date;
+  const t = Date.parse(bar.ts);
+  if (!Number.isFinite(t)) return bar.ts.slice(0, 10);
+  return new Date(t + 8 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 /* ------------------------------------------------------------------ */
@@ -234,7 +293,13 @@ interface WorkingOrderInternal {
   created_bar_ts: string;
 }
 
+interface InventoryLot {
+  qty: number;
+  sessionDate: string;
+}
+
 interface PositionInternal {
+  posId: number;
   side: Side;
   qty: number;
   avg: number;
@@ -243,6 +308,7 @@ interface PositionInternal {
   opened_index: number;
   opened_bar_ts: string;
   session: string;
+  lots?: InventoryLot[];
 }
 
 interface Trigger {
@@ -255,7 +321,7 @@ interface Trigger {
 }
 
 interface FillSource {
-  kind: "market" | "limit" | "stop" | "close" | "sl" | "tp";
+  kind: "market" | "limit" | "stop" | "close" | "sl" | "tp" | "liquidation";
   stop?: number | null;
   target?: number | null;
   order_id?: string;
@@ -269,9 +335,14 @@ function triggersOnRise(t: Trigger): boolean {
 }
 
 function triggerRank(t: Trigger): number {
-  if (t.type === "order") return 0 + t.priority * 0.001;
-  if (t.type === "sl") return 1;
-  return 2;
+  if (t.type === "sl") return 0;
+  if (t.type === "tp") return 1;
+  return 2 + t.priority * 0.000001;
+}
+
+function triggerKey(t: Trigger): string {
+  if (t.type === "order" && t.order) return `o:${t.order.id}`;
+  return `${t.type}:${t.price}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -281,10 +352,48 @@ function triggerRank(t: Trigger): number {
 export function createTradingEvaluator(
   commands: TradeCommand[],
   bars: Bar[],
-  opts?: { currency?: PaperCurrency }
-): (cursorIndex: number) => TradingResult {
-  const accountCurrency: PaperCurrency = opts?.currency ?? "USD";
+  opts?: TradingOptions
+): TradingEvaluator {
+  const spec = opts?.spec;
+  const accountCurrency: PaperCurrency = opts?.currency ?? spec?.currency ?? "USD";
+  const multiplierRaw = opts?.multiplier ?? spec?.multiplier ?? 1;
+  const multiplier = Number.isFinite(multiplierRaw) && multiplierRaw > 0 ? multiplierRaw : 1;
+  const leverageRaw = opts?.leverage ?? spec?.leverage ?? PAPER_LEVERAGE;
+  const leverage = Number.isFinite(leverageRaw) && leverageRaw > 0 ? leverageRaw : PAPER_LEVERAGE;
+  const lotSizeRaw = opts?.lotSize ?? spec?.lotSize ?? 0;
+  const lotSize = Number.isFinite(lotSizeRaw) && lotSizeRaw > 0 ? lotSizeRaw : 0;
+  const shortable = opts?.shortable ?? spec?.shortable ?? true;
+  const tPlusRaw = opts?.tPlus ?? spec?.tPlus ?? 0;
+  const tPlus = Number.isFinite(tPlusRaw) && tPlusRaw > 0 ? tPlusRaw : 0;
+  const decimalsRaw = opts?.priceDecimals ?? spec?.priceDecimals ?? 2;
+  const priceDecimals =
+    Number.isFinite(decimalsRaw) && decimalsRaw >= 0 ? Math.min(10, Math.floor(decimalsRaw)) : 2;
+  const rp = (n: number): number => roundPrice(n, priceDecimals);
+
   const n = bars.length;
+
+  const indexByTs = new Map<string, number>();
+  bars.forEach((b, i) => {
+    if (!indexByTs.has(b.ts)) indexByTs.set(b.ts, i);
+  });
+
+  let commandList: TradeCommand[] = [];
+  let commandSignatures: string[] = [];
+  let commandsByIndex = new Map<number, TradeCommand[]>();
+
+  const rebuildCommandMap = (cmds: TradeCommand[]) => {
+    commandList = cmds.slice();
+    commandSignatures = commandList.map((c) => JSON.stringify(c));
+    const map = new Map<number, TradeCommand[]>();
+    for (const cmd of commandList) {
+      const idx = indexByTs.get(cmd.bar_ts);
+      if (idx === undefined) continue;
+      const list = map.get(idx);
+      if (list) list.push(cmd);
+      else map.set(idx, [cmd]);
+    }
+    commandsByIndex = map;
+  };
 
   let balance = PAPER_INITIAL_BALANCE;
   let position: PositionInternal | null = null;
@@ -293,20 +402,14 @@ export function createTradingEvaluator(
   let history: ClosedTrade[] = [];
   let nextIndex = 0;
   let processedEnd = -1;
+  let nextPosId = 1;
+  let lastRejection: string | null = null;
+  let statsCache: TradingStats | null = null;
+  let equityCurve: EquityPoint[] = [];
+  let curveSnapshotCache: { source: EquityPoint[]; len: number; snapshot: EquityPoint[] } | null = null;
 
-  const indexByTs = new Map<string, number>();
-  bars.forEach((b, i) => {
-    if (!indexByTs.has(b.ts)) indexByTs.set(b.ts, i);
-  });
-
-  const commandsByIndex = new Map<number, TradeCommand[]>();
-  for (const cmd of commands) {
-    const idx = indexByTs.get(cmd.bar_ts);
-    if (idx === undefined) continue;
-    const list = commandsByIndex.get(idx);
-    if (list) list.push(cmd);
-    else commandsByIndex.set(idx, [cmd]);
-  }
+  const initialCurve = (): EquityPoint[] =>
+    n > 0 ? [{ bar_ts: bars[0].ts, value: PAPER_INITIAL_BALANCE }] : [];
 
   const reset = () => {
     balance = PAPER_INITIAL_BALANCE;
@@ -316,6 +419,56 @@ export function createTradingEvaluator(
     history = [];
     nextIndex = 0;
     processedEnd = -1;
+    nextPosId = 1;
+    lastRejection = null;
+    statsCache = null;
+    equityCurve = initialCurve();
+  };
+
+  rebuildCommandMap(commands);
+  reset();
+
+  const readPosition = (): PositionInternal | null => position;
+  const readWorking = (): WorkingOrderInternal[] => working;
+
+  const marginFor = (avg: number, qty: number): number => round2((avg * qty * multiplier) / leverage);
+
+  const unrealizedAt = (p: number): number => {
+    if (!position) return 0;
+    const dir = position.side === "buy" ? 1 : -1;
+    return round2((p - position.avg) * dir * position.qty * multiplier);
+  };
+
+  const normalizeQtyStep = (qtyRaw: number): number => {
+    if (!Number.isFinite(qtyRaw) || qtyRaw <= 0) return 0;
+    if (lotSize <= 0) return roundQty(qtyRaw);
+    return roundQty(Math.floor((qtyRaw + EPS) / lotSize) * lotSize);
+  };
+
+  const closableLongQty = (pos: PositionInternal, sd: string): number => {
+    if (tPlus <= 0 || pos.side !== "buy" || !pos.lots) return pos.qty;
+    let sum = 0;
+    for (const lot of pos.lots) {
+      if (lot.sessionDate < sd) sum += lot.qty;
+    }
+    return roundQty(sum);
+  };
+
+  const reduceLots = (pos: PositionInternal, qty: number): void => {
+    if (!pos.lots) return;
+    let remaining = qty;
+    const nextLots: InventoryLot[] = [];
+    for (const lot of pos.lots) {
+      if (remaining <= EPS) {
+        nextLots.push(lot);
+        continue;
+      }
+      const take = Math.min(lot.qty, remaining);
+      remaining = roundQty(remaining - take);
+      const left = roundQty(lot.qty - take);
+      if (left > EPS) nextLots.push({ qty: left, sessionDate: lot.sessionDate });
+    }
+    pos.lots = nextLots;
   };
 
   const collectTriggers = (): Trigger[] => {
@@ -333,10 +486,10 @@ export function createTradingEvaluator(
     if (position) {
       const exitSide: Side = position.side === "buy" ? "sell" : "buy";
       if (position.stop !== null) {
-        list.push({ type: "sl", side: exitSide, mode: "stop", price: position.stop, priority: 1000 });
+        list.push({ type: "sl", side: exitSide, mode: "stop", price: position.stop, priority: 0 });
       }
       if (position.target !== null) {
-        list.push({ type: "tp", side: exitSide, mode: "limit", price: position.target, priority: 2000 });
+        list.push({ type: "tp", side: exitSide, mode: "limit", price: position.target, priority: 0 });
       }
     }
     return list;
@@ -350,6 +503,50 @@ export function createTradingEvaluator(
     fills.push({ id: `f${fills.length + 1}`, bar_ts: bar.ts, index, ...data });
   };
 
+  /** Valid legs relative to an actual fill price are kept; invalid legs dropped. */
+  const validBracketLegs = (
+    side: Side,
+    price: number,
+    stop: number | null | undefined,
+    target: number | null | undefined
+  ): { stop: number | null; target: number | null } => {
+    let s = stop === undefined || stop === null ? null : rp(stop);
+    let t = target === undefined || target === null ? null : rp(target);
+    if (s !== null && (s <= 0 || (side === "buy" ? !(s < price) : !(s > price)))) s = null;
+    if (t !== null && (t <= 0 || (side === "buy" ? !(t > price) : !(t < price)))) t = null;
+    return { stop: s, target: t };
+  };
+
+  const openNewPosition = (
+    side: Side,
+    qty: number,
+    price: number,
+    bar: Bar,
+    index: number,
+    src: FillSource,
+    reason: FillReason
+  ): void => {
+    const legs = validBracketLegs(side, price, src.stop, src.target);
+    const sd = barSessionDate(bar);
+    position = {
+      posId: nextPosId++,
+      side,
+      qty,
+      avg: price,
+      stop: legs.stop,
+      target: legs.target,
+      opened_index: index,
+      opened_bar_ts: bar.ts,
+      session: sessionKey(bar),
+      ...(tPlus > 0 ? { lots: [{ qty, sessionDate: sd }] } : {}),
+    };
+    pushFill(
+      { side, action: "entry", reason, price, qty, pnl: null, position_side: side, order_id: src.order_id, posId: position.posId },
+      bar,
+      index
+    );
+  };
+
   /** Close `closedQty` of the current position at `price`; returns realized P&L. */
   const closeAgainstPosition = (
     closedQty: number,
@@ -360,7 +557,7 @@ export function createTradingEvaluator(
   ): number => {
     const pos = position!;
     const dir = pos.side === "buy" ? 1 : -1;
-    const pnl = round2((price - pos.avg) * dir * closedQty);
+    const pnl = round2((price - pos.avg) * dir * closedQty * multiplier);
     balance = round2(balance + pnl);
     const riskPerUnit = pos.stop !== null ? Math.abs(pos.avg - pos.stop) : null;
     history.push({
@@ -368,92 +565,155 @@ export function createTradingEvaluator(
       position_side: pos.side,
       qty: closedQty,
       entry_avg: pos.avg,
-      exit_price: round2(price),
+      exit_price: rp(price),
       entry_bar_ts: pos.opened_bar_ts,
       entry_index: pos.opened_index,
       exit_bar_ts: bar.ts,
       exit_index: index,
       reason,
       pnl,
-      pnl_pct: round2((pnl / (pos.avg * closedQty)) * 100),
+      pnl_pct: round2((pnl / (pos.avg * closedQty * multiplier)) * 100),
       r_multiple:
-        riskPerUnit !== null && riskPerUnit > EPS ? round2(pnl / (riskPerUnit * closedQty)) : null,
+        riskPerUnit !== null && riskPerUnit > EPS
+          ? round2(pnl / (riskPerUnit * closedQty * multiplier))
+          : null,
       bars_held: index - pos.opened_index,
       session: pos.session,
     });
+    statsCache = null;
+    equityCurve.push({ bar_ts: bar.ts, value: balance });
+    reduceLots(pos, closedQty);
     pos.qty = roundQty(pos.qty - closedQty);
-    if (pos.qty <= 0) {
+    if (pos.qty <= EPS) {
       pos.qty = 0;
       position = null;
     }
     return pnl;
   };
 
-  const fill = (side: Side, qtyRaw: number, priceRaw: number, bar: Bar, index: number, src: FillSource): void => {
+  const fill = (
+    side: Side,
+    qtyRaw: number,
+    priceRaw: number,
+    bar: Bar,
+    index: number,
+    src: FillSource,
+    forceLiquidation = false
+  ): void => {
     const qty = roundQty(qtyRaw);
-    if (qty <= 0 || !Number.isFinite(qty)) return;
-    const price = round2(priceRaw);
+    if (qty <= 0 || !Number.isFinite(qty)) {
+      lastRejection = "委托数量无效";
+      return;
+    }
+    const price = rp(priceRaw);
+    if (!Number.isFinite(price) || price <= 0) {
+      lastRejection = "成交价格无效";
+      return;
+    }
     const pos = position;
+    const sd = barSessionDate(bar);
 
     if (!pos) {
-      position = {
-        side,
-        qty,
-        avg: price,
-        stop: src.stop ?? null,
-        target: src.target ?? null,
-        opened_index: index,
-        opened_bar_ts: bar.ts,
-        session: sessionKey(bar),
-      };
-      pushFill({ side, action: "entry", reason: src.kind, price, qty, pnl: null, position_side: side, order_id: src.order_id }, bar, index);
+      if (side === "sell" && !shortable) {
+        lastRejection = "当前品种不支持做空";
+        return;
+      }
+      const requiredMargin = marginFor(price, qty);
+      if (requiredMargin > balance + MARGIN_EPS) {
+        lastRejection = "保证金不足，无法开仓";
+        return;
+      }
+      openNewPosition(side, qty, price, bar, index, src, src.kind === "liquidation" ? "market" : src.kind);
       return;
     }
 
     if (pos.side === side) {
+      if (src.kind === "liquidation") return;
       const total = roundQty(pos.qty + qty);
-      pos.avg = round2((pos.avg * pos.qty + price * qty) / total);
+      const newAvg = rp((pos.avg * pos.qty + price * qty) / total);
+      const marginBefore = marginFor(pos.avg, pos.qty);
+      const addMargin = Math.max(0, round2(marginFor(newAvg, total) - marginBefore));
+      const freeMargin = round2(balance + unrealizedAt(price) - marginBefore);
+      if (addMargin > freeMargin + MARGIN_EPS) {
+        lastRejection = "保证金不足，无法开仓";
+        return;
+      }
+      pos.avg = newAvg;
       pos.qty = total;
-      if (src.stop !== undefined && src.stop !== null) pos.stop = round2(src.stop);
-      if (src.target !== undefined && src.target !== null) pos.target = round2(src.target);
-      pushFill({ side, action: "entry", reason: src.kind, price, qty, pnl: null, position_side: side, order_id: src.order_id }, bar, index);
+      if (pos.lots && side === "buy") {
+        const lastLot = pos.lots[pos.lots.length - 1];
+        if (lastLot && lastLot.sessionDate === sd) lastLot.qty = roundQty(lastLot.qty + qty);
+        else pos.lots.push({ qty, sessionDate: sd });
+      }
+      if (src.stop !== undefined && src.stop !== null) {
+        const s = rp(src.stop);
+        if (s > 0 && (side === "buy" ? s < price : s > price)) pos.stop = s;
+      }
+      if (src.target !== undefined && src.target !== null) {
+        const t = rp(src.target);
+        if (t > 0 && (side === "buy" ? t > price : t < price)) pos.target = t;
+      }
+      pushFill({ side, action: "entry", reason: src.kind, price, qty, pnl: null, position_side: side, order_id: src.order_id, posId: pos.posId }, bar, index);
       return;
     }
 
     // Opposite side: net against the open position, possibly reversing.
-    const closeQty = roundQty(Math.min(qty, pos.qty));
-    const remainder = roundQty(qty - closeQty);
+    const closableCap =
+      !forceLiquidation && tPlus > 0 && pos.side === "buy" ? closableLongQty(pos, sd) : pos.qty;
+    if (closableCap <= EPS) {
+      lastRejection = "T+1 限制：当日买入不可当日卖出";
+      return;
+    }
+
+    const closeQty = roundQty(Math.min(qty, pos.qty, closableCap));
+    let remainder = roundQty(qty - closeQty);
+    if (remainder <= EPS) remainder = 0;
+    if (remainder > 0 && side === "sell" && !shortable) remainder = 0;
+
     let reason: CloseReason;
-    if (src.kind === "sl") reason = "sl";
+    if (src.kind === "liquidation" || forceLiquidation) reason = "liquidation";
+    else if (src.kind === "sl") reason = "sl";
     else if (src.kind === "tp") reason = "tp";
     else if (src.kind === "close") reason = "manual";
-    else if (src.kind === "market") reason = remainder > 0 ? "reverse" : "manual";
+    else if (remainder > 0) reason = "reverse";
+    else if (src.kind === "market") reason = "manual";
     else reason = "order";
 
+    if (remainder > 0) {
+      const dir = pos.side === "buy" ? 1 : -1;
+      const remainingQty = roundQty(pos.qty - closeQty);
+      const balanceAfterClose = round2(balance + round2((price - pos.avg) * dir * closeQty * multiplier));
+      const equityAfterClose = round2(balanceAfterClose + round2((price - pos.avg) * dir * remainingQty * multiplier));
+      const marginAfterClose = marginFor(pos.avg, remainingQty);
+      const freeAfterClose = round2(equityAfterClose - marginAfterClose);
+      const requiredRemainderMargin = marginFor(price, remainder);
+      if (requiredRemainderMargin > freeAfterClose + MARGIN_EPS) {
+        remainder = 0;
+        lastRejection = "保证金不足，无法开仓";
+      }
+    }
+
     const closedSide = pos.side;
+    const closedPosId = pos.posId;
     const realized = closeAgainstPosition(closeQty, price, bar, index, reason);
     pushFill(
-      { side, action: "exit", reason, price, qty: closeQty, pnl: realized, position_side: closedSide, order_id: src.order_id },
+      {
+        side,
+        action: "exit",
+        reason: reason as FillReason,
+        price,
+        qty: closeQty,
+        pnl: realized,
+        position_side: closedSide,
+        order_id: src.order_id,
+        posId: closedPosId,
+      },
       bar,
       index
     );
 
     if (remainder > 0) {
-      position = {
-        side,
-        qty: remainder,
-        avg: price,
-        stop: src.stop ?? null,
-        target: src.target ?? null,
-        opened_index: index,
-        opened_bar_ts: bar.ts,
-        session: sessionKey(bar),
-      };
-      pushFill(
-        { side, action: "entry", reason: src.kind, price, qty: remainder, pnl: null, position_side: side, order_id: src.order_id },
-        bar,
-        index
-      );
+      openNewPosition(side, remainder, price, bar, index, src, src.kind === "liquidation" ? "market" : src.kind);
     }
   };
 
@@ -483,17 +743,50 @@ export function createTradingEvaluator(
     switch (cmd.type) {
       case "place": {
         const side = cmd.side;
-        const qty = roundQty(cmd.qty ?? 0);
-        if (!side || qty <= 0) return;
+        if (side !== "buy" && side !== "sell") {
+          lastRejection = "委托方向无效";
+          return;
+        }
+        const qty = normalizeQtyStep(cmd.qty ?? NaN);
+        if (!Number.isFinite(cmd.qty) || (cmd.qty ?? 0) <= 0 || qty <= 0) {
+          lastRejection = lotSize > 0 ? "委托数量低于最小交易单位" : "委托数量必须大于 0";
+          return;
+        }
         const kind = cmd.kind ?? "market";
-        const stop = cmd.stop === undefined || cmd.stop === null ? null : round2(cmd.stop);
-        const target = cmd.target === undefined || cmd.target === null ? null : round2(cmd.target);
+        if (kind !== "market" && kind !== "limit" && kind !== "stop") {
+          lastRejection = "委托类型无效";
+          return;
+        }
+        if (cmd.stop !== undefined && cmd.stop !== null && (typeof cmd.stop !== "number" || !Number.isFinite(cmd.stop))) {
+          lastRejection = "止损价必须是大于 0 的数字";
+          return;
+        }
+        if (cmd.target !== undefined && cmd.target !== null && (typeof cmd.target !== "number" || !Number.isFinite(cmd.target))) {
+          lastRejection = "止盈价必须是大于 0 的数字";
+          return;
+        }
+        const stop = cmd.stop === undefined || cmd.stop === null ? null : rp(cmd.stop);
+        const target = cmd.target === undefined || cmd.target === null ? null : rp(cmd.target);
         if (kind === "market") {
+          const refPrice = rp(bar.close);
+          const err = validateEntryBracket(side, refPrice, stop, target);
+          if (err) {
+            lastRejection = err;
+            return;
+          }
           fill(side, qty, bar.close, bar, index, { kind: "market", stop, target });
           return;
         }
-        const price = round2(cmd.price ?? 0);
-        if (!Number.isFinite(price) || price <= 0) return;
+        const price = rp(cmd.price ?? NaN);
+        if (!Number.isFinite(price) || price <= 0) {
+          lastRejection = "委托价必须是大于 0 的数字";
+          return;
+        }
+        const err = validateEntryBracket(side, price, stop, target);
+        if (err) {
+          lastRejection = err;
+          return;
+        }
         working.push({
           id: cmd.id,
           side,
@@ -509,17 +802,36 @@ export function createTradingEvaluator(
       }
       case "close": {
         if (!position) return;
-        const requested = cmd.qty !== undefined && cmd.qty !== null ? roundQty(cmd.qty) : position.qty;
+        let requested = position.qty;
+        if (cmd.qty !== undefined && cmd.qty !== null) {
+          if (typeof cmd.qty !== "number" || !Number.isFinite(cmd.qty) || cmd.qty <= 0) {
+            lastRejection = "平仓数量无效";
+            return;
+          }
+          // Partial closes respect the lot step, while a request for the full position
+          // closes any odd-lot remainder so positions never leave unclosable dust.
+          requested = cmd.qty >= position.qty - EPS ? position.qty : normalizeQtyStep(cmd.qty);
+        }
         const qty = roundQty(Math.min(position.qty, requested));
-        if (qty <= 0) return;
+        if (qty <= 0) {
+          lastRejection = "平仓数量无效";
+          return;
+        }
         const exitSide: Side = position.side === "buy" ? "sell" : "buy";
         fill(exitSide, qty, bar.close, bar, index, { kind: "close" });
         return;
       }
       case "bracket": {
         if (!position) return;
-        if (cmd.stop !== undefined) position.stop = cmd.stop === null ? null : round2(cmd.stop);
-        if (cmd.target !== undefined) position.target = cmd.target === null ? null : round2(cmd.target);
+        const nextStop = cmd.stop !== undefined ? (cmd.stop === null ? null : rp(cmd.stop)) : position.stop;
+        const nextTarget = cmd.target !== undefined ? (cmd.target === null ? null : rp(cmd.target)) : position.target;
+        const err = validatePositionBracket(position.side, rp(bar.close), nextStop, nextTarget);
+        if (err) {
+          lastRejection = err;
+          return;
+        }
+        position.stop = nextStop;
+        position.target = nextTarget;
         return;
       }
       case "cancel": {
@@ -528,24 +840,25 @@ export function createTradingEvaluator(
       }
       case "modify": {
         const order = working.find((o) => o.id === cmd.order_id);
-        if (order && typeof cmd.price === "number" && Number.isFinite(cmd.price) && cmd.price > 0) {
-          order.price = round2(cmd.price);
+        if (order && typeof cmd.price === "number" && Number.isFinite(cmd.price) && rp(cmd.price) > 0) {
+          order.price = rp(cmd.price);
         }
         return;
       }
       case "reset_stats": {
         // Zero-out statistics and realized P&L while keeping any open position
         // and working orders: a deterministic "new stats period" marker.
-        // Entry fills of the still-open position stay so its chart marker remains.
-        const openSide = position?.side;
-        const openedIndex = position?.opened_index ?? -1;
-        const keptEntries = openSide
-          ? fills.filter((f) => f.action === "entry" && f.position_side === openSide && f.index >= openedIndex)
+        // Entry fills of the still-open position instance stay as chart markers.
+        const curPosId = position?.posId;
+        const curSide = position?.side;
+        const keptEntries = curPosId !== undefined && curSide
+          ? fills.filter((f) => f.action === "entry" && f.position_side === curSide && f.posId === curPosId)
           : [];
-        history.length = 0;
-        fills.length = 0;
-        for (const f of keptEntries) fills.push({ ...f, id: `f${fills.length + 1}` });
+        history = [];
+        fills = keptEntries.map((f, i) => ({ ...f, id: `f${i + 1}` }));
         balance = PAPER_INITIAL_BALANCE;
+        statsCache = null;
+        equityCurve = [{ bar_ts: bar.ts, value: PAPER_INITIAL_BALANCE }];
         return;
       }
       default:
@@ -555,23 +868,40 @@ export function createTradingEvaluator(
 
   /** Gap / open handling: anything already beyond its trigger fills at the open. */
   const processOpen = (bar: Bar, index: number): void => {
-    for (let guard = 0; guard < 200; guard++) {
-      const hits = collectTriggers().filter((t) =>
-        triggersOnRise(t) ? bar.open >= t.price - EPS : bar.open <= t.price + EPS
+    const failed = new Set<string>();
+    const maxIter = working.length * 4 + 1000;
+    for (let iter = 0; iter < maxIter; iter++) {
+      const hits = collectTriggers().filter(
+        (t) =>
+          !failed.has(triggerKey(t)) &&
+          (triggersOnRise(t) ? bar.open >= t.price - EPS : bar.open <= t.price + EPS)
       );
       if (hits.length === 0) return;
       hits.sort((a, b) => triggerRank(a) - triggerRank(b));
-      executeTrigger(hits[0], bar.open, bar, index);
+      const chosen = hits[0];
+      const beforeWorking = working.length;
+      const beforePos = position;
+      const beforeQty = position ? position.qty : 0;
+      executeTrigger(chosen, bar.open, bar, index);
+      const afterQty = position ? position.qty : 0;
+      if (working.length === beforeWorking && position === beforePos && afterQty >= beforeQty - EPS) {
+        failed.add(triggerKey(chosen));
+      }
     }
   };
 
   /** Nearest trigger level crossed while price moves monotonically from -> to. */
-  const pickMoveHit = (list: Trigger[], from: number, to: number): { trigger: Trigger; price: number } | null => {
+  const pickMoveHit = (
+    list: Trigger[],
+    from: number,
+    to: number,
+    failed: Set<string>
+  ): { trigger: Trigger; price: number } | null => {
     if (to > from + EPS) {
       let best = Infinity;
       let cands: Trigger[] = [];
       for (const t of list) {
-        if (!triggersOnRise(t)) continue;
+        if (!triggersOnRise(t) || failed.has(triggerKey(t))) continue;
         if (t.price >= from - EPS && t.price <= to + EPS) {
           if (t.price < best - EPS) {
             best = t.price;
@@ -589,7 +919,7 @@ export function createTradingEvaluator(
       let best = -Infinity;
       let cands: Trigger[] = [];
       for (const t of list) {
-        if (triggersOnRise(t)) continue;
+        if (triggersOnRise(t) || failed.has(triggerKey(t))) continue;
         if (t.price <= from + EPS && t.price >= to - EPS) {
           if (t.price > best + EPS) {
             best = t.price;
@@ -608,15 +938,36 @@ export function createTradingEvaluator(
 
   const processMove = (bar: Bar, index: number, fromRaw: number, to: number): void => {
     let from = fromRaw;
-    for (let guard = 0; guard < 200; guard++) {
-      const hit = pickMoveHit(collectTriggers(), from, to);
+    const failed = new Set<string>();
+    const maxIter = working.length * 4 + 1000;
+    for (let iter = 0; iter < maxIter; iter++) {
+      const hit = pickMoveHit(collectTriggers(), from, to, failed);
       if (!hit) return;
+      const beforeWorking = working.length;
+      const beforePos = position;
+      const beforeQty = position ? position.qty : 0;
       executeTrigger(hit.trigger, hit.price, bar, index);
+      const afterQty = position ? position.qty : 0;
+      if (working.length === beforeWorking && position === beforePos && afterQty >= beforeQty - EPS) {
+        failed.add(triggerKey(hit.trigger));
+      }
       from = hit.price;
     }
   };
 
-  return (cursorIndex: number): TradingResult => {
+  const checkForcedLiquidation = (bar: Bar, index: number): void => {
+    const pos = position;
+    if (!pos) return;
+    const margin = marginFor(pos.avg, pos.qty);
+    if (margin <= 0) return;
+    const equity = round2(balance + unrealizedAt(bar.close));
+    if (equity / margin < MAINTENANCE_MARGIN_RATIO) {
+      const exitSide: Side = pos.side === "buy" ? "sell" : "buy";
+      fill(exitSide, pos.qty, bar.close, bar, index, { kind: "liquidation" }, true);
+    }
+  };
+
+  const evaluate = (cursorIndex: number): TradingResult => {
     const end = n === 0 ? -1 : Math.max(0, Math.min(Math.floor(cursorIndex), n - 1));
     if (end < processedEnd) reset();
     for (let i = nextIndex; i <= end; i++) {
@@ -634,6 +985,7 @@ export function createTradingEvaluator(
       if (cmds) {
         for (const cmd of cmds) applyCommand(cmd, bar, i);
       }
+      checkForcedLiquidation(bar, i);
     }
     nextIndex = end + 1;
     processedEnd = end;
@@ -641,98 +993,113 @@ export function createTradingEvaluator(
     /* ---------------- Snapshot views ---------------- */
 
     const lastBar = end >= 0 ? bars[end] : null;
-  const lastPrice = lastBar ? lastBar.close : null;
+    const lastPrice = lastBar ? lastBar.close : null;
 
-  // Read through a helper: TypeScript's control-flow analysis cannot see writes
-  // that happen inside the matching closures above, so it would narrow to null.
-  const readPosition = (): PositionInternal | null => position;
-  const readWorking = (): WorkingOrderInternal[] => working;
+    let positionView: OpenPositionView | null = null;
+    const pos = readPosition();
+    if (pos && lastPrice !== null) {
+      const dir = pos.side === "buy" ? 1 : -1;
+      const upnl = round2((lastPrice - pos.avg) * dir * pos.qty * multiplier);
+      const margin = marginFor(pos.avg, pos.qty);
+      const riskAmount = pos.stop !== null ? round2(Math.abs(pos.avg - pos.stop) * pos.qty * multiplier) : null;
+      const rewardAmount = pos.target !== null ? round2(Math.abs(pos.target - pos.avg) * pos.qty * multiplier) : null;
+      positionView = {
+        side: pos.side,
+        qty: pos.qty,
+        avg_price: pos.avg,
+        last_price: lastPrice,
+        stop: pos.stop,
+        target: pos.target,
+        unrealized_pnl: upnl,
+        unrealized_pct: pos.avg > 0 ? round2(((lastPrice - pos.avg) / pos.avg) * 100 * dir) : 0,
+        margin,
+        risk_amount: riskAmount,
+        reward_amount: rewardAmount,
+        rr: riskAmount !== null && riskAmount > 0 && rewardAmount !== null ? round2(rewardAmount / riskAmount) : null,
+        opened_bar_ts: pos.opened_bar_ts,
+        bars_held: end - pos.opened_index,
+        session: pos.session,
+      };
+    }
 
-  let positionView: OpenPositionView | null = null;
-  const pos = readPosition();
-  if (pos && lastPrice !== null) {
-    const dir = pos.side === "buy" ? 1 : -1;
-    const upnl = round2((lastPrice - pos.avg) * dir * pos.qty);
-    const margin = round2((lastPrice * pos.qty) / PAPER_LEVERAGE);
-    const riskAmount = pos.stop !== null ? round2(Math.abs(pos.avg - pos.stop) * pos.qty) : null;
-    const rewardAmount = pos.target !== null ? round2(Math.abs(pos.target - pos.avg) * pos.qty) : null;
-    positionView = {
-      side: pos.side,
-      qty: pos.qty,
-      avg_price: pos.avg,
-      last_price: lastPrice,
-      stop: pos.stop,
-      target: pos.target,
-      unrealized_pnl: upnl,
-      unrealized_pct: pos.avg > 0 ? round2(((lastPrice - pos.avg) / pos.avg) * 100 * dir) : 0,
-      margin,
-      risk_amount: riskAmount,
-      reward_amount: rewardAmount,
-      rr: riskAmount !== null && riskAmount > 0 && rewardAmount !== null ? round2(rewardAmount / riskAmount) : null,
-      opened_bar_ts: pos.opened_bar_ts,
-      bars_held: end - pos.opened_index,
-      session: pos.session,
+    const orders: WorkingOrderView[] = readWorking().map((o) => ({
+      id: o.id,
+      side: o.side,
+      kind: o.kind,
+      qty: o.qty,
+      price: o.price,
+      stop: o.stop,
+      target: o.target,
+      created_bar_ts: o.created_bar_ts,
+      distance: lastPrice !== null ? rp(o.price - lastPrice) : 0,
+      distance_pct: lastPrice ? round2(((o.price - lastPrice) / lastPrice) * 100) : 0,
+    }));
+
+    const realizedPnl = round2(balance - PAPER_INITIAL_BALANCE);
+    const unrealizedRaw = positionView ? positionView.unrealized_pnl : 0;
+    const equity = round2(balance + unrealizedRaw);
+    const marginUsed = positionView ? positionView.margin : 0;
+    const freeMargin = round2(equity - marginUsed);
+
+    if (!statsCache) statsCache = computeStats(history);
+    const stats = statsCache;
+
+    const account: PaperAccount = {
+      initial_balance: PAPER_INITIAL_BALANCE,
+      leverage,
+      currency: accountCurrency,
+      balance,
+      equity,
+      realized_pnl: realizedPnl,
+      unrealized_pnl: unrealizedRaw,
+      margin_used: marginUsed,
+      free_margin: freeMargin,
+      margin_level: marginUsed > 0 ? round2((equity / marginUsed) * 100) : null,
+      total_return_pct: round2(((equity - PAPER_INITIAL_BALANCE) / PAPER_INITIAL_BALANCE) * 100),
+      max_drawdown: stats.max_drawdown,
+      max_drawdown_pct: stats.max_drawdown_pct,
     };
-  }
 
-  const orders: WorkingOrderView[] = readWorking().map((o) => ({
-    id: o.id,
-    side: o.side,
-    kind: o.kind,
-    qty: o.qty,
-    price: o.price,
-    stop: o.stop,
-    target: o.target,
-    created_bar_ts: o.created_bar_ts,
-    distance: lastPrice !== null ? round2(o.price - lastPrice) : 0,
-    distance_pct: lastPrice ? round2(((o.price - lastPrice) / lastPrice) * 100) : 0,
-  }));
-
-  const realizedPnl = round2(balance - PAPER_INITIAL_BALANCE);
-  const unrealizedRaw = positionView ? positionView.unrealized_pnl : 0;
-  const equity = round2(balance + unrealizedRaw);
-  const marginUsed = positionView ? positionView.margin : 0;
-  const freeMargin = round2(equity - marginUsed);
-
-  const stats = computeStats(history);
-
-  const equityCurve: EquityPoint[] = [];
-  if (bars.length > 0) equityCurve.push({ bar_ts: bars[0].ts, value: PAPER_INITIAL_BALANCE });
-  let running = PAPER_INITIAL_BALANCE;
-  for (const t of history) {
-    running = round2(running + t.pnl);
-    equityCurve.push({ bar_ts: t.exit_bar_ts, value: running });
-  }
-
-  const account: PaperAccount = {
-    initial_balance: PAPER_INITIAL_BALANCE,
-    leverage: PAPER_LEVERAGE,
-    currency: accountCurrency,
-    balance,
-    equity,
-    realized_pnl: realizedPnl,
-    unrealized_pnl: unrealizedRaw,
-    margin_used: marginUsed,
-    free_margin: freeMargin,
-    margin_level: marginUsed > 0 ? round2((equity / marginUsed) * 100) : null,
-    total_return_pct: round2(((equity - PAPER_INITIAL_BALANCE) / PAPER_INITIAL_BALANCE) * 100),
-    max_drawdown: stats.max_drawdown,
-    max_drawdown_pct: stats.max_drawdown_pct,
-  };
+    if (
+      !curveSnapshotCache ||
+      curveSnapshotCache.source !== equityCurve ||
+      curveSnapshotCache.len !== equityCurve.length
+    ) {
+      curveSnapshotCache = {
+        source: equityCurve,
+        len: equityCurve.length,
+        snapshot: equityCurve.map((p) => ({ ...p })),
+      };
+    }
 
     return {
       account,
       position: positionView,
       orders,
-      fills,
-      history,
+      fills: [...fills],
+      history: [...history],
       stats,
-      equity_curve: equityCurve,
+      equity_curve: curveSnapshotCache.snapshot,
       last_price: lastPrice,
       last_bar_ts: lastBar ? lastBar.ts : null,
       cursor_index: end,
+      last_rejection: lastRejection,
     };
   };
+
+  const evaluator: TradingEvaluator = Object.assign(evaluate, {
+    updateCommands(next: TradeCommand[]): void {
+      const nextSigs = next.map((c) => JSON.stringify(c));
+      const unchanged =
+        nextSigs.length === commandSignatures.length &&
+        nextSigs.every((sig, i) => sig === commandSignatures[i]);
+      if (unchanged) return;
+      rebuildCommandMap(next);
+      reset();
+    },
+  });
+
+  return evaluator;
 }
 
 /** One-shot API retained for imports, exports and deterministic regression tests. */
@@ -740,7 +1107,7 @@ export function evaluateTrading(
   commands: TradeCommand[],
   bars: Bar[],
   cursorIndex: number,
-  opts?: { currency?: PaperCurrency }
+  opts?: TradingOptions
 ): TradingResult {
   return createTradingEvaluator(commands, bars, opts)(cursorIndex);
 }
@@ -750,7 +1117,7 @@ export function evaluateTrading(
 /* ------------------------------------------------------------------ */
 
 function emptySideStat(): SideStat {
-  return { trades: 0, wins: 0, losses: 0, win_rate: null, net_pnl: 0, total_r: 0, avg_r: null };
+  return { trades: 0, wins: 0, losses: 0, win_rate: null, net_pnl: 0, total_r: 0, rCount: 0, avg_r: null };
 }
 
 function accumulateSide(stat: SideStat, t: ClosedTrade): void {
@@ -758,36 +1125,61 @@ function accumulateSide(stat: SideStat, t: ClosedTrade): void {
   if (t.pnl > 0) stat.wins += 1;
   else if (t.pnl < 0) stat.losses += 1;
   stat.net_pnl = round2(stat.net_pnl + t.pnl);
+  if (t.r_multiple !== null) stat.rCount += 1;
   stat.total_r = round2(stat.total_r + (t.r_multiple ?? 0));
 }
 
 function finalizeSide(stat: SideStat): void {
   const decided = stat.wins + stat.losses;
   stat.win_rate = decided > 0 ? stat.wins / decided : null;
-  stat.avg_r = stat.trades > 0 ? round2(stat.total_r / stat.trades) : null;
+  stat.avg_r = stat.rCount > 0 ? round2(stat.total_r / stat.rCount) : null;
 }
 
 export function computeStats(history: ClosedTrade[]): TradingStats {
-  const wins = history.filter((t) => t.pnl > 0);
-  const losses = history.filter((t) => t.pnl < 0);
-  const breakeven = history.length - wins.length - losses.length;
-  const grossProfit = round2(wins.reduce((s, t) => s + t.pnl, 0));
-  const grossLoss = round2(Math.abs(losses.reduce((s, t) => s + t.pnl, 0)));
-  const netPnl = round2(history.reduce((s, t) => s + t.pnl, 0));
-  const decided = wins.length + losses.length;
-  const totalR = round2(history.reduce((s, t) => s + (t.r_multiple ?? 0), 0));
-  const rCount = history.filter((t) => t.r_multiple !== null).length;
+  let winsCount = 0;
+  let lossesCount = 0;
+  let grossProfit = 0;
+  let grossLoss = 0;
+  let netPnl = 0;
+  let totalR = 0;
+  let rCount = 0;
+  let totalVolume = 0;
+  let largestWin: number | null = null;
+  let largestLoss: number | null = null;
 
   const bySide: Record<Side, SideStat> = { buy: emptySideStat(), sell: emptySideStat() };
   const bySession: Record<string, SideStat> = {};
+
   for (const t of history) {
+    if (t.pnl > 0) {
+      winsCount += 1;
+      grossProfit += t.pnl;
+      if (largestWin === null || t.pnl > largestWin) largestWin = t.pnl;
+    } else if (t.pnl < 0) {
+      lossesCount += 1;
+      grossLoss += t.pnl;
+      if (largestLoss === null || t.pnl < largestLoss) largestLoss = t.pnl;
+    }
+    netPnl += t.pnl;
+    totalR += t.r_multiple ?? 0;
+    if (t.r_multiple !== null) rCount += 1;
+    totalVolume += t.qty;
+
     accumulateSide(bySide[t.position_side], t);
     if (!bySession[t.session]) bySession[t.session] = emptySideStat();
     accumulateSide(bySession[t.session], t);
   }
+
   finalizeSide(bySide.buy);
   finalizeSide(bySide.sell);
   Object.values(bySession).forEach(finalizeSide);
+
+  grossProfit = round2(grossProfit);
+  const grossLossAbs = round2(Math.abs(grossLoss));
+  netPnl = round2(netPnl);
+  totalR = round2(totalR);
+  const breakeven = history.length - winsCount - lossesCount;
+  const decided = winsCount + lossesCount;
 
   // Realized equity curve drawdown.
   let bal = PAPER_INITIAL_BALANCE;
@@ -807,26 +1199,26 @@ export function computeStats(history: ClosedTrade[]): TradingStats {
 
   return {
     trades: history.length,
-    wins: wins.length,
-    losses: losses.length,
+    wins: winsCount,
+    losses: lossesCount,
     breakeven,
-    win_rate: decided > 0 ? wins.length / decided : null,
+    win_rate: decided > 0 ? winsCount / decided : null,
     net_pnl: netPnl,
     gross_profit: grossProfit,
-    gross_loss: grossLoss,
-    profit_factor: grossLoss > 0 ? round2(grossProfit / grossLoss) : null,
-    avg_win: wins.length > 0 ? round2(grossProfit / wins.length) : null,
-    avg_loss: losses.length > 0 ? round2(grossLoss / losses.length) : null,
+    gross_loss: grossLossAbs,
+    profit_factor: grossLossAbs > 0 ? round2(grossProfit / grossLossAbs) : null,
+    avg_win: winsCount > 0 ? round2(grossProfit / winsCount) : null,
+    avg_loss: lossesCount > 0 ? round2(grossLossAbs / lossesCount) : null,
     payoff_ratio:
-      wins.length > 0 && losses.length > 0 && grossLoss > 0
-        ? round2(grossProfit / wins.length / (grossLoss / losses.length))
+      winsCount > 0 && lossesCount > 0 && grossLossAbs > 0
+        ? round2(grossProfit / winsCount / (grossLossAbs / lossesCount))
         : null,
     expectancy: history.length > 0 ? round2(netPnl / history.length) : null,
-    largest_win: wins.length > 0 ? round2(Math.max(...wins.map((t) => t.pnl))) : null,
-    largest_loss: losses.length > 0 ? round2(Math.min(...losses.map((t) => t.pnl))) : null,
+    largest_win: largestWin !== null ? round2(largestWin) : null,
+    largest_loss: largestLoss !== null ? round2(largestLoss) : null,
     max_drawdown: round2(maxDd),
     max_drawdown_pct: round2(maxDdPct),
-    total_volume: roundQty(history.reduce((s, t) => s + t.qty, 0)),
+    total_volume: roundQty(totalVolume),
     total_r: totalR,
     avg_r: rCount > 0 ? round2(totalR / rCount) : null,
     by_side: bySide,
@@ -849,22 +1241,29 @@ export function suggestBracketPrices(
   side: Side,
   entry: number,
   bar: Bar | null,
-  rr = 2
+  rr = 2,
+  decimals = 2
 ): { stop: number; target: number } {
-  const dist = Math.max(0.5, round2((bar ? atrOfBar(bar) : 5) * 0.8));
+  const dist = Math.max(0.5, roundPrice((bar ? atrOfBar(bar) : 5) * 0.8, decimals));
   const dir = side === "buy" ? 1 : -1;
   return {
-    stop: round2(entry - dir * dist),
-    target: round2(entry + dir * dist * rr),
+    stop: roundPrice(entry - dir * dist, decimals),
+    target: roundPrice(entry + dir * dist * rr, decimals),
   };
 }
 
 /** Default price for a pending order: 0.5x ATR away from the current close. */
-export function suggestPendingPrice(side: Side, kind: PendingKind, current: number, bar: Bar | null): number {
-  const offset = Math.max(0.5, round2((bar ? atrOfBar(bar) : 5) * 0.5));
+export function suggestPendingPrice(
+  side: Side,
+  kind: PendingKind,
+  current: number,
+  bar: Bar | null,
+  decimals = 2
+): number {
+  const offset = Math.max(0.5, roundPrice((bar ? atrOfBar(bar) : 5) * 0.5, decimals));
   const buy = side === "buy";
-  if (kind === "limit") return round2(buy ? current - offset : current + offset);
-  return round2(buy ? current + offset : current - offset);
+  if (kind === "limit") return roundPrice(buy ? current - offset : current + offset, decimals);
+  return roundPrice(buy ? current + offset : current - offset, decimals);
 }
 
 export function validateEntryBracket(side: Side, entry: number, stop: number | null, target: number | null): string | null {
@@ -882,7 +1281,13 @@ export function validateEntryBracket(side: Side, entry: number, stop: number | n
   return null;
 }
 
-export function validatePendingPrice(side: Side, kind: PendingKind, price: number, current: number): string | null {
+export function validatePendingPrice(
+  side: Side,
+  kind: PendingKind,
+  price: number,
+  current: number,
+  _decimals = 2
+): string | null {
   if (!Number.isFinite(price) || price <= 0) return "委托价必须是大于 0 的数字";
   if (kind === "limit") {
     if (side === "buy" && !(price < current)) return "买入限价必须低于当前价（想立即成交请直接用 BUY 市价买入）";
@@ -900,6 +1305,7 @@ export function validatePositionBracket(
   stop: number | null,
   target: number | null
 ): string | null {
+  if (!Number.isFinite(current) || current <= 0) return "当前价无效";
   if (stop !== null) {
     if (!Number.isFinite(stop) || stop <= 0) return "止损价必须是大于 0 的数字";
     if (positionSide === "buy" && !(stop < current)) return "多头持仓的止损价必须低于当前价";
@@ -924,6 +1330,24 @@ export function tradeCommandsStorageKey(symbol: string): string {
   return `${STORAGE_KEY}:${(symbol || "XAUUSD").toUpperCase()}`;
 }
 
+function getStorage(): Storage | undefined {
+  try {
+    const g = globalThis as unknown as { window?: { localStorage?: Storage }; localStorage?: Storage };
+    if (g.window && g.window.localStorage) return g.window.localStorage;
+    return g.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function isPositiveFiniteOrUndefined(v: unknown): boolean {
+  return v === undefined || (typeof v === "number" && Number.isFinite(v) && v > 0);
+}
+
+function isBracketFieldValid(v: unknown): boolean {
+  return v === undefined || v === null || (typeof v === "number" && Number.isFinite(v) && v > 0);
+}
+
 function parseCommandList(raw: string | null): TradeCommand[] {
   if (!raw) return [];
   try {
@@ -933,14 +1357,25 @@ function parseCommandList(raw: string | null): TradeCommand[] {
       if (!x || typeof x !== "object") return false;
       const c = x as Partial<TradeCommand>;
       if (typeof c.id !== "string" || typeof c.bar_ts !== "string" || typeof c.created_at !== "string") return false;
-      return (
-        c.type === "place" ||
-        c.type === "close" ||
-        c.type === "bracket" ||
-        c.type === "cancel" ||
-        c.type === "modify" ||
-        c.type === "reset_stats"
-      );
+      if (
+        c.type !== "place" &&
+        c.type !== "close" &&
+        c.type !== "bracket" &&
+        c.type !== "cancel" &&
+        c.type !== "modify" &&
+        c.type !== "reset_stats"
+      ) {
+        return false;
+      }
+      if (!isPositiveFiniteOrUndefined(c.qty) || !isPositiveFiniteOrUndefined(c.price)) return false;
+      if (!isBracketFieldValid(c.stop) || !isBracketFieldValid(c.target)) return false;
+      if (c.type === "place") {
+        if (c.side !== "buy" && c.side !== "sell") return false;
+        if (typeof c.qty !== "number" || !Number.isFinite(c.qty) || c.qty <= 0) return false;
+        if (c.kind !== undefined && c.kind !== "market" && c.kind !== "limit" && c.kind !== "stop") return false;
+        if (c.kind !== undefined && c.kind !== "market" && (typeof c.price !== "number" || c.price <= 0)) return false;
+      }
+      return true;
     });
   } catch {
     return [];
@@ -949,15 +1384,17 @@ function parseCommandList(raw: string | null): TradeCommand[] {
 
 export function loadTradeCommands(symbol = "XAUUSD"): TradeCommand[] {
   try {
+    const storage = getStorage();
+    if (!storage) return [];
     const key = tradeCommandsStorageKey(symbol);
-    const raw = window.localStorage.getItem(key);
+    const raw = storage.getItem(key);
     if (raw) return parseCommandList(raw);
     // One-time migration: the pre-v0.13.0 store was a single global list.
-    const legacy = window.localStorage.getItem(STORAGE_KEY);
+    const legacy = storage.getItem(STORAGE_KEY);
     if (legacy && symbol.toUpperCase() === "XAUUSD") {
       const commands = parseCommandList(legacy);
-      window.localStorage.setItem(key, JSON.stringify(commands));
-      window.localStorage.removeItem(STORAGE_KEY);
+      storage.setItem(key, JSON.stringify(commands));
+      storage.removeItem(STORAGE_KEY);
       return commands;
     }
     return [];
@@ -966,11 +1403,15 @@ export function loadTradeCommands(symbol = "XAUUSD"): TradeCommand[] {
   }
 }
 
-export function saveTradeCommands(commands: TradeCommand[], symbol = "XAUUSD"): void {
+export function saveTradeCommands(commands: TradeCommand[], symbol = "XAUUSD"): boolean {
   try {
-    window.localStorage.setItem(tradeCommandsStorageKey(symbol), JSON.stringify(commands));
+    const storage = getStorage();
+    if (!storage) return false;
+    storage.setItem(tradeCommandsStorageKey(symbol), JSON.stringify(commands));
+    return true;
   } catch {
     // storage unavailable (private mode / quota) — keep in-memory state only
+    return false;
   }
 }
 
@@ -1000,8 +1441,36 @@ export function closeReasonCN(reason: CloseReason): string {
       return "反手";
     case "order":
       return "挂单成交";
+    case "liquidation":
+      return "强平";
     default:
       return "手动平仓";
+  }
+}
+
+export function fillReasonCN(reason: FillReason): string {
+  switch (reason) {
+    case "market":
+      return "市价成交";
+    case "limit":
+      return "限价成交";
+    case "stop":
+      return "止损委托成交";
+    case "close":
+    case "manual":
+      return "手动平仓";
+    case "sl":
+      return "止损";
+    case "tp":
+      return "止盈";
+    case "reverse":
+      return "反手";
+    case "order":
+      return "挂单成交";
+    case "liquidation":
+      return "强平";
+    default:
+      return String(reason);
   }
 }
 

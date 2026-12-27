@@ -38,6 +38,7 @@ function makeBar(ts: string, o: number, h: number, l: number, c: number, extra: 
     bar_type_zh: null,
     market_cycle: null,
     ...extra,
+    volume: extra.volume ?? 0,
   };
 }
 
@@ -78,8 +79,8 @@ test("market buy fills at the current replay close and marks to market as bars a
   assert.equal(r1.position?.unrealized_pct, 5);
   assert.equal(r1.account.equity, 100050);
   assert.equal(r1.account.realized_pnl, 0);
-  assert.equal(r1.account.margin_used, 10.5); // 105 * 10 / 100
-  assert.equal(r1.account.free_margin, 100039.5);
+  assert.equal(r1.account.margin_used, 10); // initial margin uses entry avg: 100 * 10 / 100
+  assert.equal(r1.account.free_margin, 100040);
 
   // Cursor time-travel: earlier cursor shows the earlier state again.
   const back = evaluateTrading(orders, BARS, 0);
@@ -515,10 +516,10 @@ test("margin level is reported while a position is open", () => {
     BARS,
     1
   );
-  // margin = 105 * 100 / 100 = 105; equity = 100000 + 500 = 100500
-  assert.equal(r.account.margin_used, 105);
+  // initial margin = 100 * 100 / 100 = 100; equity = 100000 + 500 = 100500
+  assert.equal(r.account.margin_used, 100);
   assert.equal(r.account.equity, 100500);
-  assert.ok(r.account.margin_level !== null && Math.abs(r.account.margin_level - (100500 / 105) * 100) < 0.01);
+  assert.ok(r.account.margin_level !== null && Math.abs(r.account.margin_level - (100500 / 100) * 100) < 0.01);
   assert.equal(r.position?.risk_amount, null);
   assert.equal(r.position?.rr, null);
 });

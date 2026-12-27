@@ -15,14 +15,18 @@ const bars: Bar[] = Array.from({ length: 40 }, (_, i) => ({
   gold_session: "asian",
   ema20: 100 + i,
   ema50: 100 + i,
-  atr14: 2,
-} as Bar));
+  atr: 2,
+  is_complete: true,
+  bar_type: null,
+  bar_type_zh: null,
+  market_cycle: null,
+}));
 
 const commands: TradeCommand[] = [
-  { id: "p1", type: "place", bar_ts: bars[1].ts, side: "buy", kind: "market", qty: 2, stop: 95, target: 125 },
-  { id: "p2", type: "place", bar_ts: bars[8].ts, side: "sell", kind: "limit", qty: 1, price: 115 },
-  { id: "c1", type: "close", bar_ts: bars[18].ts, qty: 1 },
-  { id: "p3", type: "place", bar_ts: bars[23].ts, side: "sell", kind: "market", qty: 1 },
+  { id: "p1", created_at: "2026-01-01T00:00:00Z", type: "place", bar_ts: bars[1].ts, side: "buy", kind: "market", qty: 2, stop: 95, target: 125 },
+  { id: "p2", created_at: "2026-01-01T00:00:00Z", type: "place", bar_ts: bars[8].ts, side: "sell", kind: "limit", qty: 1, price: 115 },
+  { id: "c1", created_at: "2026-01-01T00:00:00Z", type: "close", bar_ts: bars[18].ts, qty: 1 },
+  { id: "p3", created_at: "2026-01-01T00:00:00Z", type: "place", bar_ts: bars[23].ts, side: "sell", kind: "market", qty: 1 },
 ];
 
 test("incremental trading matches one-shot results forward, backward and after repeated cursors", () => {

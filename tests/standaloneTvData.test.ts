@@ -114,9 +114,9 @@ test("rowsToBars computes EMA20/EMA50/ATR, sessions and completeness", () => {
   assert.equal(bars.length, 3);
   assert.equal(bars[0].ema20, 11);
   assert.equal(bars[0].ema50, 11);
-  assert.ok(Math.abs(bars[2].ema20 - 10.895) < 0.001);
-  assert.ok(Math.abs(bars[2].ema50 - 10.9592) < 0.001);
-  assert.ok(bars[2].ema20 < bars[2].ema50);
+  assert.ok(Math.abs((bars[2].ema20 ?? 0) - 10.895) < 0.001);
+  assert.ok(Math.abs((bars[2].ema50 ?? 0) - 10.9592) < 0.001);
+  assert.ok((bars[2].ema20 ?? 0) < (bars[2].ema50 ?? 0));
   assert.ok(Math.abs((bars[2].atr ?? 0) - 3.5) < 0.001);
   assert.equal(bars.every((b) => b.is_complete), true);
   assert.equal(bars[0].session_date, "2026-12-25");

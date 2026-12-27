@@ -25,7 +25,7 @@ function blockAfter(source: string, marker: string): string {
 }
 
 test("page shell is fluid on phones: viewport meta, no fixed desktop min-width, 100dvh", () => {
-  assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1\.0"/);
+  assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1\.0, viewport-fit=cover"/);
   const shell = blockAfter(css, ".app-shell {");
   assert.doesNotMatch(shell, /min-width:\s*1120px/);
   assert.match(shell, /height:\s*100dvh/);

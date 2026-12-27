@@ -1,4 +1,5 @@
 import type { Bar } from "../types";
+import { parseBarTimeMs } from "./format.ts";
 
 const INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 const beijingInputFormatter = new Intl.DateTimeFormat("sv-SE", {
@@ -14,7 +15,7 @@ const beijingInputFormatter = new Intl.DateTimeFormat("sv-SE", {
 /** Format an ISO instant for a datetime-local input in Beijing wall time. */
 export function toReplayInputValue(ts: string): string {
   const parts = Object.fromEntries(
-    beijingInputFormatter.formatToParts(new Date(ts)).map((part) => [part.type, part.value]),
+    beijingInputFormatter.formatToParts(new Date(parseBarTimeMs(ts))).map((part) => [part.type, part.value]),
   );
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 }
@@ -35,15 +36,15 @@ export function findReplayTime(bars: readonly Bar[], value: string): ReplayTimeL
   if (!Number.isFinite(targetMs) || toReplayInputValue(new Date(targetMs).toISOString()) !== value) {
     return { status: "invalid" };
   }
-  if (!bars.length || targetMs < new Date(bars[0].ts).getTime()) return { status: "before" };
-  if (targetMs > new Date(bars[bars.length - 1].ts).getTime()) return { status: "after" };
+  if (!bars.length || targetMs < parseBarTimeMs(bars[0].ts)) return { status: "before" };
+  if (targetMs > parseBarTimeMs(bars[bars.length - 1].ts)) return { status: "after" };
 
   let low = 0;
   let high = bars.length - 1;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
-    if (new Date(bars[mid].ts).getTime() < targetMs) low = mid + 1;
+    if (parseBarTimeMs(bars[mid].ts) < targetMs) low = mid + 1;
     else high = mid;
   }
-  return { status: "ok", index: low, exact: new Date(bars[low].ts).getTime() === targetMs };
+  return { status: "ok", index: low, exact: parseBarTimeMs(bars[low].ts) === targetMs };
 }

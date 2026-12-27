@@ -15,6 +15,7 @@ interface Props {
 export default function LayersMenu({ value, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -26,6 +27,7 @@ export default function LayersMenu({ value, onChange }: Props) {
         ev.preventDefault();
         ev.stopPropagation();
         setOpen(false);
+        triggerRef.current?.focus();
       }
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -50,6 +52,7 @@ export default function LayersMenu({ value, onChange }: Props) {
   return (
     <div className="layers-menu" ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={`toggle layers-trigger ${open ? "active" : ""}`}
         onClick={() => setOpen((v) => !v)}

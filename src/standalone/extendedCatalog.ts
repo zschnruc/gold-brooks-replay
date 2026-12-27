@@ -84,11 +84,11 @@ export function resolveExtendedInstrument(rawSymbol: string): InstrumentInfo | n
   const known = EXTENDED_BY_SYMBOL.get(symbol) ?? EXTENDED_BY_SYMBOL.get(symbol.replace(/^(?:SH|SZ)/, ""));
   if (known) return known;
   if (/^HK\d{5}$/.test(symbol)) {
-    return { ...tencentInstrument(symbol, `港股 ${symbol.slice(2)}`, "hk_stock", "港股", "香港交易所", symbol.toLowerCase(), true), custom: true };
+    return { ...tencentInstrument(symbol, `港股 ${symbol.slice(2)}`, "hk_stock", "港股", "香港交易所", symbol.toLowerCase(), true, 3), custom: true };
   }
-  const us = /^US([A-Z]{1,8})\.(OQ|N)$/.exec(symbol);
+  const us = /^US([A-Z]{1,8}(?:\.[A-Z])?)\.(OQ|N)$/.exec(symbol);
   if (us) {
-    return { ...tencentInstrument(us[1], `美股 ${us[1]}`, "us_stock", "美股", us[2] === "N" ? "纽约证券交易所" : "纳斯达克", symbol, true), custom: true };
+    return { ...tencentInstrument(us[1], `美股 ${us[1]}`, "us_stock", "美股", us[2] === "N" ? "纽约证券交易所" : "纳斯达克", `us${us[1]}.${us[2]}`, true), custom: true };
   }
   return null;
 }

@@ -4,7 +4,20 @@ import { findReplayTime, toReplayInputValue } from "../src/lib/replayTime.ts";
 import type { Bar } from "../src/types.ts";
 
 function bar(ts: string): Bar {
-  return { ts, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 } as Bar;
+  return {
+    ts,
+    open: 1,
+    high: 2,
+    low: 0.5,
+    close: 1.5,
+    volume: 10,
+    session_date: ts.slice(0, 10),
+    is_complete: true,
+    ema20: null,
+    bar_type: null,
+    bar_type_zh: null,
+    market_cycle: null,
+  };
 }
 
 const bars = [

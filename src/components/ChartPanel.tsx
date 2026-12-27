@@ -16,7 +16,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 
-import { round2, type TradingResult } from "../lib/replayTrading";
+import type { TradingResult } from "../lib/replayTrading";
 import type { ChartLayers } from "../lib/chartLayers";
 import { buildSessionBands, type SessionTone } from "../lib/sessionBands";
 import { DEFAULT_PRICE_MARGINS, nextPriceMargins } from "../lib/chartZoom";
@@ -31,19 +31,31 @@ import {
   type DrawingPoint,
   type DrawingTool,
 } from "../lib/chartDrawings";
+import {
+  TEXT_FONT,
+  anchorForLogical,
+  coordinateForLogical,
+  distToRay,
+  distToSegment,
+  drawingHandleSpecs,
+  hitTestTextBox,
+  isoForTimestampSec,
+  logicalForTimestamp,
+  roundToDecimals,
+  shiftDrawingPoint,
+} from "../lib/drawingGeometry";
 import type { Bar } from "../types";
 import {
   barTimeSec,
   fmtClock,
   fmtDateTime,
   fmtMoney,
+  fmtPlainPriceDigits,
+  fmtPriceDigits,
   fmtQty,
   goldSessionCN,
   fmtMonth,
   fmtMonthDay,
-  fmtPercent,
-  fmtPlainPrice,
-  fmtPrice,
   fmtShort,
   fmtYear,
   sessionLabel,
@@ -53,7 +65,7 @@ import {
 
 const C = {
   bg: "#FBF8F2",
-  text: "#8C8374",
+  text: "#6E6658",
   grid: "#EFE8DB",
   border: "#E4DBCB",
   bull: "#C94B3C",
@@ -136,7 +148,13 @@ interface Props {
   /** Called after a drawing is placed / text committed / tool cancelled (resets to cursor). */
   onToolFinish: () => void;
   /** When filtering to Asian/US only, compress away the hidden-session whitespace. */
-  compactSession: boolean;
+  compactSession?: boolean;
+  /** Price quote decimals for axes, crosshair labels, tooltips and drawing tags. */
+  priceDecimals?: number;
+  /** Bar interval in minutes (used for session bands and margin time extrapolation). */
+  barIntervalMinutes?: number;
+  /** Whether bar timestamps are stamped at bar end rather than bar start. */
+  stampIsBarEnd?: boolean;
   /** In replay mode, stepping one bar keeps the user's current zoom/pan instead of resetting the view. */
   replayActive: boolean;
   viewRequest: { mode: "recent" | "all"; token: number } | null;
@@ -168,18 +186,86 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
   ctx.closePath();
 }
 
-function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const len2 = dx * dx + dy * dy;
-  if (len2 === 0) return Math.hypot(px - x1, py - y1);
-  let t = ((px - x1) * dx + (py - y1) * dy) / len2;
-  t = Math.max(0, Math.min(1, t));
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+function emaSeriesData(
+  bars: Bar[],
+  tm: TimeMap,
+  compact: boolean,
+  stepSec: number
+): ({ time: UTCTimestamp; value: number } | { time: UTCTimestamp })[] {
+  return bars.flatMap((b, i) => {
+    const time = tm.toPlot(barTimeSec(b.ts));
+    if (time === null) return [];
+    const points: ({ time: UTCTimestamp; value: number } | { time: UTCTimestamp })[] = [];
+    // In a compressed session view, break the EMA line at real-time jumps
+    // so two separate sessions are not visually joined together.
+    if (compact && i > 0) {
+      const prevReal = barTimeSec(bars[i - 1].ts);
+      if (barTimeSec(b.ts) - prevReal > stepSec) {
+        const prevPlot = tm.toPlot(prevReal);
+        if (prevPlot !== null && time - prevPlot > 1) {
+          points.push({ time: (prevPlot + 1) as UTCTimestamp });
+        }
+      }
+    }
+    if (b.ema20 !== null && b.ema20 !== undefined) {
+      points.push({ time, value: b.ema20 as number });
+    }
+    return points;
+  });
 }
 
-function roundPrice(v: number): number {
-  return Math.round(v * 100) / 100;
+function bandEquals(a: Band | null, b: Band | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
+}
+
+function overlayEquals(a: OverlayState, b: OverlayState): boolean {
+  if (
+    a.plotBottom !== b.plotBottom ||
+    a.width !== b.width ||
+    a.height !== b.height ||
+    a.separators.length !== b.separators.length ||
+    a.sessionBands.length !== b.sessionBands.length ||
+    a.tradeLines.length !== b.tradeLines.length ||
+    !bandEquals(a.tradeRisk, b.tradeRisk) ||
+    !bandEquals(a.tradeReward, b.tradeReward)
+  ) {
+    return false;
+  }
+  if ((a.picked === null) !== (b.picked === null)) return false;
+  if (a.picked && b.picked && (a.picked.left !== b.picked.left || a.picked.width !== b.picked.width || a.picked.tagLeft !== b.picked.tagLeft || a.picked.time !== b.picked.time)) {
+    return false;
+  }
+  for (let i = 0; i < a.separators.length; i++) {
+    const x = a.separators[i];
+    const y = b.separators[i];
+    if (x.key !== y.key || x.x !== y.x || x.label !== y.label) return false;
+  }
+  for (let i = 0; i < a.sessionBands.length; i++) {
+    const x = a.sessionBands[i];
+    const y = b.sessionBands[i];
+    if (x.key !== y.key || x.tone !== y.tone || x.label !== y.label || x.timeRange !== y.timeRange || x.left !== y.left || x.width !== y.width) return false;
+  }
+  for (let i = 0; i < a.tradeLines.length; i++) {
+    const x = a.tradeLines[i];
+    const y = b.tradeLines[i];
+    if (
+      x.key !== y.key ||
+      x.kind !== y.kind ||
+      x.y !== y.y ||
+      x.top !== y.top ||
+      x.price !== y.price ||
+      x.label !== y.label ||
+      x.sub !== y.sub ||
+      x.tone !== y.tone ||
+      x.draggable !== y.draggable ||
+      x.orderId !== y.orderId
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Money labels follow the paper-account currency. */
@@ -204,13 +290,18 @@ export default function ChartPanel({
   drawingLineWidth,
   onDrawingsChange,
   onToolFinish,
-  compactSession,
+  compactSession = false,
+  priceDecimals = 2,
+  barIntervalMinutes = 5,
+  stampIsBarEnd = false,
   replayActive,
   viewRequest,
   onBarClick,
   pickedBarTs = null,
   hintIdle,
 }: Props) {
+  const decimals = Number.isFinite(priceDecimals) ? Math.max(0, Math.min(10, Math.round(priceDecimals))) : 2;
+  const intervalSec = Number.isFinite(barIntervalMinutes) && barIntervalMinutes > 0 ? Math.max(1, Math.round(barIntervalMinutes * 60)) : 300;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -240,10 +331,21 @@ export default function ChartPanel({
   onCancelOrderRef.current = onCancelOrder;
   const onModifyOrderRef = useRef(onModifyOrder);
   onModifyOrderRef.current = onModifyOrder;
+  const decimalsRef = useRef(decimals);
+  decimalsRef.current = decimals;
+  const intervalSecRef = useRef(intervalSec);
+  intervalSecRef.current = intervalSec;
+  const compactSessionRef = useRef(compactSession);
+  compactSessionRef.current = compactSession;
+  const layersEmaRef = useRef(layers.ema);
+  layersEmaRef.current = layers.ema;
+  const emaDirtyRef = useRef(true);
 
   // In a session-only view, map the visible bars onto a continuous timeline so
   // hidden sessions do not leave huge empty gaps while keeping real timestamps
-  // for axis labels and tooltips.
+  // for axis labels and tooltips. Without compression, reuse one TimeMap object
+  // and mutate barByPlot in place so identity-stable consumers (markers, etc.)
+  // do not re-run on every bar update.
   const timeMapCacheRef = useRef<{
     bars: Bar[];
     compact: boolean;
@@ -251,37 +353,69 @@ export default function ChartPanel({
     plotByReal: Map<number, number>;
     realByPlot: Map<number, number>;
   } | null>(null);
+  const plainTimeMapRef = useRef<TimeMap | null>(null);
   const timeMap = useMemo<TimeMap>(() => {
+    if (!compactSession) {
+      let map = plainTimeMapRef.current;
+      if (!map) {
+        map = {
+          toPlot: (realSec: number) => realSec as UTCTimestamp,
+          toReal: (plotSec: number) => plotSec,
+          barByPlot: new Map<number, Bar>(),
+        };
+        plainTimeMapRef.current = map;
+      }
+      const lookup = map.barByPlot;
+      lookup.clear();
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        lookup.set(barTimeSec(b.ts), b);
+      }
+      return map;
+    }
     const cache = timeMapCacheRef.current;
-    const canAppend = cache && cache.compact === compactSession && cache.bars.length + 1 === bars.length
-      && cache.bars[cache.bars.length - 1]?.ts === bars[bars.length - 2]?.ts;
-    const plotByReal = canAppend ? cache.plotByReal : new Map<number, number>();
-    const realByPlot = canAppend ? cache.realByPlot : new Map<number, number>();
-    const barByPlot = canAppend ? cache.map.barByPlot : new Map<number, Bar>();
+    const canAppend = Boolean(cache && cache.compact && cache.bars.length + 1 === bars.length
+      && cache.bars[cache.bars.length - 1]?.ts === bars[bars.length - 2]?.ts);
+    const prevMaps = canAppend && cache ? cache : null;
+    const plotByReal = prevMaps ? prevMaps.plotByReal : new Map<number, number>();
+    const realByPlot = prevMaps ? prevMaps.realByPlot : new Map<number, number>();
+    const barByPlot = prevMaps ? prevMaps.map.barByPlot : new Map<number, Bar>();
     const anchor = bars.length ? barTimeSec(bars[0].ts) : 0;
-    for (let i = canAppend ? bars.length - 1 : 0; i < bars.length; i++) {
+    for (let i = prevMaps ? bars.length - 1 : 0; i < bars.length; i++) {
       const b = bars[i];
       const real = barTimeSec(b.ts);
-      const plot = compactSession ? anchor + i * 300 : real;
+      const plot = anchor + i * intervalSec;
       plotByReal.set(real, plot);
       realByPlot.set(plot, real);
       barByPlot.set(plot, b);
     }
-    const map: TimeMap = canAppend ? cache.map : {
-      toPlot: (realSec: number) =>
-        compactSession
-          ? ((plotByReal.get(realSec) ?? null) as UTCTimestamp | null)
-          : (realSec as UTCTimestamp),
-      toReal: (plotSec: number) => (compactSession ? (realByPlot.get(plotSec) ?? plotSec) : plotSec),
+    const map: TimeMap = prevMaps ? prevMaps.map : {
+      toPlot: (realSec: number) => (plotByReal.get(realSec) ?? null) as UTCTimestamp | null,
+      toReal: (plotSec: number) => realByPlot.get(plotSec) ?? plotSec,
       barByPlot,
     };
-    timeMapCacheRef.current = { bars, compact: compactSession, map, plotByReal, realByPlot };
+    timeMapCacheRef.current = { bars, compact: true, map, plotByReal, realByPlot };
     return map;
-  }, [bars, compactSession]);
+  }, [bars, compactSession, intervalSec]);
   const timeMapRef = useRef(timeMap);
   timeMapRef.current = timeMap;
 
-  const [hover, setHover] = useState<{ bar: Bar; x: number; y: number } | null>(null);
+  const [hover, setHover] = useState<{ bar: Bar } | null>(null);
+  const hoverBarRef = useRef<Bar | null>(null);
+  const hoverPosRef = useRef<{ x: number; y: number }>({ x: 16, y: 16 });
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const positionTooltipDom = useCallback(() => {
+    const node = tooltipRef.current;
+    if (!node) return;
+    const el = containerRef.current;
+    const { x, y } = hoverPosRef.current;
+    node.style.left = `${Math.max(8, Math.min(x + 16, (el?.clientWidth ?? 800) - 214))}px`;
+    node.style.top = `${Math.max(8, Math.min(y - 12, (el?.clientHeight ?? 480) - 104))}px`;
+  }, []);
+  const tooltipRefCallback = useCallback((node: HTMLDivElement | null) => {
+    tooltipRef.current = node;
+    if (node) positionTooltipDom();
+  }, [positionTooltipDom]);
   const [overlay, setOverlay] = useState<OverlayState>({
     separators: [],
     sessionBands: [],
@@ -332,7 +466,7 @@ export default function ChartPanel({
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const selectedDrawingIdRef = useRef<string | null>(null);
   selectedDrawingIdRef.current = selectedDrawingId;
-  const [textDraft, setTextDraft] = useState<{ point: DrawingPoint; x: number; y: number; value: string } | null>(null);
+  const [textDraft, setTextDraft] = useState<{ point: DrawingPoint; x: number; y: number; value: string; id?: string } | null>(null);
   const textDraftRef = useRef(textDraft);
   textDraftRef.current = textDraft;
 
@@ -342,12 +476,14 @@ export default function ChartPanel({
     mode: "move" | "handle";
     handle: { kind: "point" | "offset"; index?: number } | null;
     startPoint: DrawingPoint;
-    startIdx: number;
+    startLogical: number;
     orig: Drawing;
     current: Drawing;
   } | null>(null);
+  const activeTouchesRef = useRef<Set<number>>(new Set());
   const drawingCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const paintRafRef = useRef<number | null>(null);
+  const lastPaintFrameTsRef = useRef<number | null>(null);
 
   const getStageMetrics = useCallback(() => {
     const el = containerRef.current;
@@ -367,22 +503,44 @@ export default function ChartPanel({
     return { width, height, plotRight, plotBottom };
   }, []);
 
+  const logicalForPointTs = useCallback((ts: string): number | null => {
+    const bs = barsRef.current;
+    if (!bs.length) return null;
+    return logicalForTimestamp(
+      ts,
+      idxByTsRef.current,
+      bs.length,
+      barTimeSec(bs[0].ts),
+      barTimeSec(bs[bs.length - 1].ts),
+      intervalSecRef.current,
+      barTimeSec
+    );
+  }, []);
+
   const pixelForPoint = useCallback((point: DrawingPoint): { x: number; y: number } | null => {
     const chart = chartRef.current;
     const series = candleRef.current;
     if (!chart || !series) return null;
-    const idx = idxByTsRef.current.get(point.ts);
-    if (idx === undefined) return null;
-    const x = chart.timeScale().logicalToCoordinate(idx as unknown as Logical);
+    const logical = logicalForPointTs(point.ts);
+    if (logical === null) return null;
+    const tsApi = chart.timeScale();
+    const x = coordinateForLogical(
+      logical,
+      (i) => {
+        const raw = tsApi.logicalToCoordinate(i as unknown as Logical);
+        return raw === null ? null : Number(raw);
+      },
+      Math.round(logical)
+    );
     const y = series.priceToCoordinate(point.price);
     if (x === null || y === null) return null;
     const px = Number(x);
     const py = Number(y);
     if (!Number.isFinite(px) || !Number.isFinite(py)) return null;
     return { x: px, y: py };
-  }, []);
+  }, [logicalForPointTs]);
 
-  /** Convert a client (mouse) position into a bar timestamp + price anchor. */
+  /** Convert a client (mouse) position into a bar timestamp + price anchor (supports right-margin extrapolation). */
   const drawingPointAt = useCallback((clientX: number, clientY: number): { point: DrawingPoint; x: number; y: number } | null => {
     const el = containerRef.current;
     const chart = chartRef.current;
@@ -394,12 +552,21 @@ export default function ChartPanel({
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     const logical = chart.timeScale().coordinateToLogical(x);
-    if (logical === null) return null;
-    const idx = Math.max(0, Math.min(bs.length - 1, Math.round(Number(logical))));
+    if (logical === null || !Number.isFinite(Number(logical))) return null;
+    const anchor = anchorForLogical(
+      Number(logical),
+      bs.length,
+      barTimeSec(bs[0].ts),
+      barTimeSec(bs[bs.length - 1].ts),
+      intervalSecRef.current,
+      (i) => bs[i].ts,
+      isoForTimestampSec
+    );
+    if (!anchor) return null;
     const rawPrice = series.coordinateToPrice(y);
     if (rawPrice === null || !Number.isFinite(Number(rawPrice))) return null;
     return {
-      point: { ts: bs[idx].ts, price: roundPrice(Number(rawPrice)) },
+      point: { ts: anchor.ts, price: roundToDecimals(Number(rawPrice), decimalsRef.current) },
       x,
       y,
     };
@@ -407,14 +574,15 @@ export default function ChartPanel({
 
   const handlesForDrawingPx = useCallback((d: Drawing) => {
     const out: { x: number; y: number; kind: "point" | "offset"; index?: number }[] = [];
-    if (d.kind === "hline" || d.kind === "vline") return out;
-    d.points.forEach((p, index) => {
-      const px = pixelForPoint(p);
-      if (px) out.push({ x: px.x, y: px.y, kind: "point", index });
-    });
-    if (d.kind === "channel" && d.points.length >= 2) {
-      const px = pixelForPoint({ ts: d.points[0].ts, price: d.points[0].price + (d.offset ?? 0) });
-      if (px) out.push({ x: px.x, y: px.y, kind: "offset" });
+    for (const spec of drawingHandleSpecs(d)) {
+      const p = d.points[spec.pointIndex];
+      if (!p) continue;
+      const target = spec.kind === "offset" ? { ts: p.ts, price: p.price + (d.offset ?? 0) } : p;
+      const px = pixelForPoint(target);
+      if (px) {
+        if (spec.kind === "point") out.push({ x: px.x, y: px.y, kind: "point", index: spec.index });
+        else out.push({ x: px.x, y: px.y, kind: "offset" });
+      }
     }
     return out;
   }, [pixelForPoint]);
@@ -434,14 +602,25 @@ export default function ChartPanel({
     if (d.kind === "text") {
       const p = pixelForPoint(d.points[0]);
       if (!p) return false;
-      const w = (d.text?.length ?? 1) * 12 + 14;
-      return x >= p.x - 2 && x <= p.x + w + 2 && y >= p.y - 2 && y <= p.y + 24;
+      const label = d.text ?? "";
+      const ctx = drawingCanvasRef.current?.getContext("2d");
+      let measured = label.length * 7;
+      if (ctx) {
+        ctx.save();
+        ctx.font = TEXT_FONT;
+        measured = ctx.measureText(label).width;
+        ctx.restore();
+      }
+      return hitTestTextBox(x, y, p.x, p.y, measured, 2);
     }
     const pts = d.points.map(pixelForPoint);
     if (pts.length < 2 || pts.some((p) => p === null)) return false;
     const p0 = pts[0] as { x: number; y: number };
     const p1 = pts[1] as { x: number; y: number };
-    if (d.kind === "trendline" || d.kind === "ray") {
+    if (d.kind === "ray") {
+      return distToRay(x, y, p0.x, p0.y, p1.x, p1.y) <= tol;
+    }
+    if (d.kind === "trendline") {
       return distToSegment(x, y, p0.x, p0.y, p1.x, p1.y) <= tol;
     }
     if (d.kind === "channel") {
@@ -523,16 +702,8 @@ export default function ChartPanel({
     ctx.rect(0, 0, plotRight, plotBottom);
     ctx.clip();
 
-    const ts = chart.timeScale();
-    const toPx = (p: DrawingPoint): { x: number; y: number } | null => {
-      const idx = idxByTsRef.current.get(p.ts);
-      if (idx === undefined) return null;
-      const x = ts.logicalToCoordinate(idx as unknown as Logical);
-      if (x === null) return null;
-      const y = series.priceToCoordinate(p.price);
-      if (y === null) return null;
-      return { x: Number(x), y: Number(y) };
-    };
+    const toPx = pixelForPoint;
+    const dec = decimalsRef.current;
     const yOfPrice = (price: number): number | null => {
       const y = series.priceToCoordinate(price);
       return y === null ? null : Number(y);
@@ -617,7 +788,7 @@ export default function ChartPanel({
           ctx.fill();
           ctx.stroke();
         }
-        if (!preview) drawTag(d.points[0].price.toFixed(2), plotRight - 6, y - 22, color, "right");
+        if (!preview) drawTag(fmtPlainPriceDigits(d.points[0].price, dec), plotRight - 6, y - 22, color, "right");
         ctx.restore();
         return;
       }
@@ -650,7 +821,7 @@ export default function ChartPanel({
           return;
         }
         const label = d.text ?? "";
-        ctx.font = '600 12px Inter, "PingFang SC", "Microsoft YaHei", sans-serif';
+        ctx.font = TEXT_FONT;
         const tw = ctx.measureText(label).width;
         const boxW = tw + 12;
         const boxH = 22;
@@ -745,7 +916,7 @@ export default function ChartPanel({
           ctx.globalAlpha = alpha;
           if (!preview) {
             const lvlText = strong ? String(level) : level.toFixed(3).replace(/0+$/, "");
-            const label = `${lvlText} (${price.toFixed(2)})`;
+            const label = `${lvlText} (${fmtPlainPriceDigits(price, dec)})`;
             ctx.font = '600 10px Inter, "PingFang SC", "Microsoft YaHei", sans-serif';
             const tw = ctx.measureText(label).width;
             const tx = xRight + 6 + tw <= plotRight ? xRight + 6 : Math.max(2, xRight - tw - 6);
@@ -799,9 +970,9 @@ export default function ChartPanel({
           drawOne({ id: "__draft", kind: "trendline", points: [draft.points[0], hover], color, lineWidth: lw }, false, true);
         } else if (hover && draft.points.length === 2) {
           const [p0, p1] = draft.points;
-          const i0 = idxByTsRef.current.get(p0.ts) ?? 0;
-          const i1 = idxByTsRef.current.get(p1.ts) ?? 0;
-          const iH = idxByTsRef.current.get(hover.ts) ?? i1;
+          const i0 = logicalForPointTs(p0.ts) ?? 0;
+          const i1 = logicalForPointTs(p1.ts) ?? 0;
+          const iH = logicalForPointTs(hover.ts) ?? i1;
           const offset = computeChannelOffset(p0.price, p1.price, i0, i1, hover.price, iH);
           drawOne({ id: "__draft", kind: "channel", points: [p0, p1], offset, color, lineWidth: lw }, false, true);
         }
@@ -811,12 +982,14 @@ export default function ChartPanel({
     }
 
     ctx.restore();
-  }, [getStageMetrics, handlesForDrawingPx]);
+  }, [getStageMetrics, handlesForDrawingPx, pixelForPoint, logicalForPointTs]);
 
   const schedulePaint = useCallback(() => {
     if (paintRafRef.current !== null) return;
-    paintRafRef.current = window.requestAnimationFrame(() => {
+    paintRafRef.current = window.requestAnimationFrame((now) => {
       paintRafRef.current = null;
+      if (lastPaintFrameTsRef.current === now) return;
+      lastPaintFrameTsRef.current = now;
       paintDrawings();
     });
   }, [paintDrawings]);
@@ -834,53 +1007,79 @@ export default function ChartPanel({
     orig: Drawing,
     mode: "move" | "handle",
     handle: { kind: "point" | "offset"; index?: number } | null,
-    startIdx: number,
-    startPoint: DrawingPoint,
-    curPoint: DrawingPoint
+    deltaLogical: number,
+    priceDeltaRaw: number
   ): Drawing => {
-    const next: Drawing = { ...orig, points: orig.points.map((p) => ({ ...p })) };
+    const dec = decimalsRef.current;
     const bs = barsRef.current;
-    const map = idxByTsRef.current;
-    const curIdx = map.get(curPoint.ts) ?? startIdx;
-    const priceDelta = roundPrice(curPoint.price - startPoint.price);
+    const next: Drawing = { ...orig, points: orig.points.map((p) => ({ ...p })) };
+    const priceDelta = roundToDecimals(priceDeltaRaw, dec);
+    const shiftPoint = (p: DrawingPoint, targetPrice: number): DrawingPoint => {
+      if (!bs.length) return { ts: p.ts, price: roundToDecimals(targetPrice, dec) };
+      const moved = shiftDrawingPoint(
+        { ts: p.ts, price: targetPrice },
+        idxByTsRef.current,
+        bs.length,
+        barTimeSec(bs[0].ts),
+        barTimeSec(bs[bs.length - 1].ts),
+        intervalSecRef.current,
+        deltaLogical,
+        barTimeSec,
+        (i) => bs[i].ts
+      );
+      return { ts: moved.ts, price: roundToDecimals(targetPrice, dec) };
+    };
     if (mode === "handle" && handle?.kind === "offset") {
-      next.offset = roundPrice((orig.offset ?? 0) + priceDelta);
+      next.offset = roundToDecimals((orig.offset ?? 0) + priceDelta, dec);
       return next;
     }
     if (mode === "handle" && handle?.index !== undefined && orig.points[handle.index]) {
-      const origIdx = map.get(orig.points[handle.index].ts) ?? startIdx;
-      const delta = curIdx - startIdx;
-      const targetIdx = Math.max(0, Math.min(bs.length - 1, origIdx + delta));
-      next.points[handle.index] = {
-        ts: bs[targetIdx].ts,
-        price: roundPrice(orig.points[handle.index].price + priceDelta),
-      };
+      const idx = handle.index;
+      next.points[idx] = shiftPoint(orig.points[idx], orig.points[idx].price + priceDelta);
       return next;
     }
-    next.points = orig.points.map((p) => {
-      const i = map.get(p.ts);
-      if (i === undefined) return { ...p, price: roundPrice(p.price + priceDelta) };
-      const target = Math.max(0, Math.min(bs.length - 1, i + (curIdx - startIdx)));
-      return { ts: bs[target].ts, price: roundPrice(p.price + priceDelta) };
-    });
+    next.points = orig.points.map((p) => shiftPoint(p, p.price + priceDelta));
     return next;
   }, []);
 
   const cancelTextDraft = useCallback(() => {
-    if (!textDraftRef.current) return;
+    const td = textDraftRef.current;
+    if (!td) return;
+    textDraftRef.current = null;
     setTextDraft(null);
-    setSelectedDrawingId(null);
+    if (!td.id) {
+      selectedDrawingIdRef.current = null;
+      setSelectedDrawingId(null);
+      onToolFinishRef.current();
+    }
     draftRef.current = null;
-    onToolFinishRef.current();
     schedulePaint();
   }, [schedulePaint]);
 
   const commitTextDraft = useCallback(() => {
     const td = textDraftRef.current;
     if (!td) return;
+    textDraftRef.current = null;
     const value = td.value.trim();
     setTextDraft(null);
+    if (td.id) {
+      const existing = drawingsRef.current.find((d) => d.id === td.id);
+      if (existing && value) {
+        onDrawingsChangeRef.current(
+          drawingsRef.current.map((d) => (d.id === td.id ? { ...d, text: value } : d))
+        );
+        selectedDrawingIdRef.current = td.id;
+        setSelectedDrawingId(td.id);
+      } else {
+        selectedDrawingIdRef.current = null;
+        setSelectedDrawingId(null);
+      }
+      draftRef.current = null;
+      schedulePaint();
+      return;
+    }
     if (!value) {
+      selectedDrawingIdRef.current = null;
       setSelectedDrawingId(null);
       draftRef.current = null;
       onToolFinishRef.current();
@@ -898,8 +1097,31 @@ export default function ChartPanel({
     });
   }, [finishDrawing, schedulePaint]);
 
+  const openTextEditorForDrawing = useCallback((d: Drawing) => {
+    if (d.kind !== "text" || !d.points[0]) return;
+    const metrics = getStageMetrics();
+    const p = pixelForPoint(d.points[0]);
+    const plotRight = metrics?.plotRight ?? 800;
+    const plotBottom = metrics?.plotBottom ?? 480;
+    const ax = p ? p.x : plotRight / 2;
+    const ay = p ? p.y : plotBottom / 2;
+    draftRef.current = null;
+    setTextDraft({
+      id: d.id,
+      point: { ...d.points[0] },
+      x: Math.max(2, Math.min(ax, Math.max(2, plotRight - 230))),
+      y: Math.max(2, Math.min(ay, Math.max(2, plotBottom - 40))),
+      value: d.text ?? "",
+    });
+    schedulePaint();
+  }, [getStageMetrics, pixelForPoint, schedulePaint]);
+
   const handleOverlayPointerDown = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
+    if (e.pointerType === "touch") {
+      activeTouchesRef.current.add(e.pointerId);
+      if (activeTouchesRef.current.size > 1 || !e.isPrimary) return;
+    }
     if (textDraftRef.current) return;
     const tool = activeToolRef.current;
     if (tool === "cursor" || !layersRef.current.drawings) return;
@@ -944,15 +1166,30 @@ export default function ChartPanel({
     }
     if (kind === "channel") {
       const [p0, p1] = pts;
-      const i0 = idxByTsRef.current.get(p0.ts) ?? 0;
-      const i1 = idxByTsRef.current.get(p1.ts) ?? 0;
-      const iC = idxByTsRef.current.get(at.point.ts) ?? i1;
-      const offset = computeChannelOffset(p0.price, p1.price, i0, i1, at.point.price, iC);
+      const i0 = logicalForPointTs(p0.ts) ?? 0;
+      const i1 = logicalForPointTs(p1.ts) ?? 0;
+      const iC = logicalForPointTs(at.point.ts) ?? i1;
+      const offset = roundToDecimals(computeChannelOffset(p0.price, p1.price, i0, i1, at.point.price, iC), decimalsRef.current);
       finishDrawing({ id: createDrawingId(), kind, points: [p0, p1], offset, color, lineWidth, createdAt: Date.now() });
       return;
     }
     finishDrawing({ id: createDrawingId(), kind, points: [pts[0], at.point], color, lineWidth, createdAt: Date.now() });
-  }, [drawingPointAt, finishDrawing, getStageMetrics, schedulePaint]);
+  }, [drawingPointAt, finishDrawing, getStageMetrics, logicalForPointTs, schedulePaint]);
+
+  useEffect(() => {
+    const removeTouch = (ev: PointerEvent) => {
+      activeTouchesRef.current.delete(ev.pointerId);
+    };
+    const clearTouches = () => activeTouchesRef.current.clear();
+    window.addEventListener("pointerup", removeTouch);
+    window.addEventListener("pointercancel", removeTouch);
+    window.addEventListener("blur", clearTouches);
+    return () => {
+      window.removeEventListener("pointerup", removeTouch);
+      window.removeEventListener("pointercancel", removeTouch);
+      window.removeEventListener("blur", clearTouches);
+    };
+  }, []);
 
   const handleOverlayPointerMove = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
     const draft = draftRef.current;
@@ -1007,7 +1244,7 @@ export default function ChartPanel({
       // Only a small context around the viewport is needed for visible overlays.
       const bandFrom = Math.max(0, visibleFrom - 400);
       const visibleBars = bs.slice(bandFrom, visibleTo);
-      for (const localSeg of buildSessionBands(visibleBars)) {
+      for (const localSeg of buildSessionBands(visibleBars, { intervalMinutes: barIntervalMinutes, barEnd: stampIsBarEnd })) {
         const seg = { ...localSeg, startIdx: localSeg.startIdx + bandFrom, endIdx: localSeg.endIdx + bandFrom };
         // lightweight-charts only accepts integer logical indexes, so compute
         // the half-bar padding from a neighbouring bar instead of using x ± 0.5.
@@ -1120,7 +1357,7 @@ export default function ChartPanel({
             y: entryY,
             top: 0,
             price: pos.avg_price,
-            label: `${pos.side === "buy" ? "多" : "空"} ${fmtQty(pos.qty)} @ ${fmtPlainPrice(pos.avg_price)}`,
+            label: `${pos.side === "buy" ? "多" : "空"} ${fmtQty(pos.qty)} @ ${fmtPlainPriceDigits(pos.avg_price, decimals)}`,
             sub: `${tradeMoneySigned(pos.unrealized_pnl, tr?.account.currency)} ${signedPct(pos.unrealized_pct)}`,
             tone: pos.side === "buy" ? "long" : "short",
             draggable: false,
@@ -1135,7 +1372,7 @@ export default function ChartPanel({
               y,
               top: 0,
               price: stopPrice,
-              label: `止损 ${fmtPlainPrice(stopPrice)}`,
+              label: `止损 ${fmtPlainPriceDigits(stopPrice, decimals)}`,
               sub: `风险 ${tradeMoney(Math.abs(pos.avg_price - stopPrice) * pos.qty, tr?.account.currency)}`,
               tone: "sl",
               draggable: true,
@@ -1151,7 +1388,7 @@ export default function ChartPanel({
               y,
               top: 0,
               price: targetPrice,
-              label: `止盈 ${fmtPlainPrice(targetPrice)}`,
+              label: `止盈 ${fmtPlainPriceDigits(targetPrice, decimals)}`,
               sub: `目标 ${tradeMoney(Math.abs(targetPrice - pos.avg_price) * pos.qty, tr?.account.currency)}`,
               tone: "tp",
               draggable: true,
@@ -1171,7 +1408,7 @@ export default function ChartPanel({
           top: 0,
           price,
           label: `${o.side === "buy" ? "买" : "卖"}${o.kind === "limit" ? "限价" : "止损"} ${fmtQty(o.qty)}`,
-          sub: fmtPlainPrice(price),
+          sub: fmtPlainPriceDigits(price, decimals),
           tone: "order",
           draggable: true,
           orderId: o.id,
@@ -1183,22 +1420,26 @@ export default function ChartPanel({
     tradeLines.sort((a, b) => a.y - b.y);
     let lastTop = -Infinity;
     for (const line of tradeLines) {
-      let t = Math.max(2, Math.min(height - 22, line.y - 10));
-      if (t < lastTop + 22) t = lastTop + 22;
-      t = Math.min(t, height - 22);
+      let t = Math.max(2, Math.min(height - 26, line.y - 12));
+      if (t < lastTop + 26) t = lastTop + 26;
+      t = Math.min(t, Math.max(2, height - 26));
       line.top = t;
       lastTop = t;
     }
 
-    setOverlay({ separators: seps, sessionBands: bands, picked, plotBottom, tradeRisk, tradeReward, tradeLines, width, height });
-  }, [getStageMetrics]);
+    const next: OverlayState = { separators: seps, sessionBands: bands, picked, plotBottom, tradeRisk, tradeReward, tradeLines, width, height };
+    setOverlay((prev) => (overlayEquals(prev, next) ? prev : next));
+  }, [getStageMetrics, decimals, barIntervalMinutes, stampIsBarEnd]);
 
   const scheduleOverlay = useCallback(() => {
     if (overlayRafRef.current !== null) return;
-    overlayRafRef.current = window.requestAnimationFrame(() => {
+    overlayRafRef.current = window.requestAnimationFrame((now) => {
       overlayRafRef.current = null;
       updateOverlayNow();
-      paintDrawings();
+      if (lastPaintFrameTsRef.current !== now) {
+        lastPaintFrameTsRef.current = now;
+        paintDrawings();
+      }
     });
   }, [updateOverlayNow, paintDrawings]);
 
@@ -1216,12 +1457,13 @@ export default function ChartPanel({
       const y = Math.max(0, Math.min(rect.height, ev.clientY - rect.top));
       const raw = series.coordinateToPrice(y);
       if (raw === null) return;
-      const price = Math.max(0.01, round2(Number(raw)));
+      const tick = 1 / 10 ** decimalsRef.current;
+      const price = Math.max(tick, roundToDecimals(Number(raw), decimalsRef.current));
       const next: LineDrag = {
         ...cur,
         price,
         y,
-        moved: cur.moved || Math.abs(price - cur.startPrice) >= 0.005,
+        moved: cur.moved || Math.abs(price - cur.startPrice) >= tick * 0.5,
       };
       dragRef.current = next;
       setDrag(next);
@@ -1229,9 +1471,10 @@ export default function ChartPanel({
     };
     const onUp = () => {
       const cur = dragRef.current;
+      const minDelta = (0.5 / 10 ** decimalsRef.current);
       dragRef.current = null;
       setDrag(null);
-      if (cur && cur.moved && Math.abs(cur.price - cur.startPrice) >= 0.005) {
+      if (cur && cur.moved && Math.abs(cur.price - cur.startPrice) >= minDelta) {
         if (cur.kind === "stop") onUpdateBracketRef.current({ stop: cur.price });
         else if (cur.kind === "target") onUpdateBracketRef.current({ target: cur.price });
         else if (cur.kind === "order" && cur.orderId) onModifyOrderRef.current(cur.orderId, cur.price);
@@ -1275,12 +1518,15 @@ export default function ChartPanel({
   // handle cursor-mode selection dragging via capture listeners, and keys.
   useEffect(() => {
     schedulePaint();
-  }, [drawings, activeTool, layers.drawings, selectedDrawingId, textDraft, bars, timeMap, compactSession, schedulePaint]);
+  }, [drawings, activeTool, layers.drawings, selectedDrawingId, textDraft, bars, timeMap, compactSession, decimals, schedulePaint]);
 
   useEffect(() => {
     draftRef.current = null;
     dragDrawingRef.current = null;
-    if (textDraftRef.current) setTextDraft(null);
+    if (textDraftRef.current) {
+      textDraftRef.current = null;
+      setTextDraft(null);
+    }
     if (containerRef.current) containerRef.current.style.cursor = "";
     schedulePaint();
   }, [activeTool, schedulePaint]);
@@ -1293,13 +1539,17 @@ export default function ChartPanel({
         selectedDrawingIdRef.current = null;
         setSelectedDrawingId(null);
       }
-      if (textDraftRef.current) setTextDraft(null);
+      if (textDraftRef.current) {
+        textDraftRef.current = null;
+        setTextDraft(null);
+      }
     }
     schedulePaint();
   }, [layers.drawings, schedulePaint]);
 
   useEffect(() => {
     if (selectedDrawingId && !drawings.some((d) => d.id === selectedDrawingId)) {
+      selectedDrawingIdRef.current = null;
       setSelectedDrawingId(null);
     }
   }, [drawings, selectedDrawingId]);
@@ -1316,7 +1566,7 @@ export default function ChartPanel({
       const x = clientX - rect.left;
       const y = clientY - rect.top;
       const metrics = getStageMetrics();
-      if (metrics && (x > metrics.plotRight + 1 || y > metrics.plotBottom + 1)) return null;
+      if (metrics && (x < 0 || y < 0 || x > metrics.plotRight + 1 || y > metrics.plotBottom + 1)) return null;
       const selId = selectedDrawingIdRef.current;
       if (selId) {
         const sel = drawingsRef.current.find((d) => d.id === selId);
@@ -1347,19 +1597,27 @@ export default function ChartPanel({
         }
         return;
       }
+      const target = hit.drawing;
+      if (ev.pointerType === "touch" && !hit.handle) {
+        // On touch, dragging near a drawing line should pan the chart; handles
+        // still drag drawings directly and tapping the line selects it.
+        selectedDrawingIdRef.current = target.id;
+        setSelectedDrawingId(target.id);
+        schedulePaint();
+        return;
+      }
       const at = drawingPointAt(ev.clientX, ev.clientY);
       if (!at) return;
+      const startLogical = logicalForPointTs(at.point.ts) ?? 0;
       ev.preventDefault();
       ev.stopPropagation();
-      const target = hit.drawing;
-      const startIdx = idxByTsRef.current.get(at.point.ts) ?? 0;
       const orig: Drawing = { ...target, points: target.points.map((p) => ({ ...p })) };
       dragDrawingRef.current = {
         id: target.id,
         mode: hit.handle ? "handle" : "move",
         handle: hit.handle,
         startPoint: at.point,
-        startIdx,
+        startLogical,
         orig,
         current: orig,
       };
@@ -1374,13 +1632,13 @@ export default function ChartPanel({
       if (dragNow) {
         const at = drawingPointAt(ev.clientX, ev.clientY);
         if (!at) return;
+        const curLogical = logicalForPointTs(at.point.ts) ?? dragNow.startLogical;
         const next = applyDragToDrawing(
           dragNow.orig,
           dragNow.mode,
           dragNow.handle,
-          dragNow.startIdx,
-          dragNow.startPoint,
-          at.point
+          curLogical - dragNow.startLogical,
+          at.point.price - dragNow.startPoint.price
         );
         dragDrawingRef.current = { ...dragNow, current: next };
         schedulePaint();
@@ -1416,29 +1674,35 @@ export default function ChartPanel({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
     };
-  }, [applyDragToDrawing, drawingPointAt, findDrawingAt, getStageMetrics, handlesForDrawingPx, schedulePaint]);
+  }, [applyDragToDrawing, drawingPointAt, findDrawingAt, getStageMetrics, handlesForDrawingPx, logicalForPointTs, schedulePaint]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
+      if (ev.defaultPrevented) return;
       const target = ev.target as HTMLElement | null;
       if (target) {
         const tag = target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
+        if (target.closest?.('[role="dialog"]')) return;
       }
       if (ev.key === "Escape") {
         if (textDraftRef.current) {
           ev.preventDefault();
+          ev.stopPropagation();
           cancelTextDraft();
           return;
         }
         if (activeToolRef.current !== "cursor") {
           ev.preventDefault();
+          ev.stopPropagation();
           draftRef.current = null;
           onToolFinishRef.current();
           schedulePaint();
           return;
         }
         if (selectedDrawingIdRef.current) {
+          ev.preventDefault();
+          ev.stopPropagation();
           selectedDrawingIdRef.current = null;
           setSelectedDrawingId(null);
           schedulePaint();
@@ -1451,6 +1715,7 @@ export default function ChartPanel({
         const exists = drawingsRef.current.some((d) => d.id === selId);
         if (!exists) return;
         ev.preventDefault();
+        ev.stopPropagation();
         selectedDrawingIdRef.current = null;
         setSelectedDrawingId(null);
         onDrawingsChangeRef.current(drawingsRef.current.filter((d) => d.id !== selId));
@@ -1460,6 +1725,71 @@ export default function ChartPanel({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [cancelTextDraft, schedulePaint]);
+
+  const isOverPriceAxis = useCallback((clientX: number, clientY: number): boolean => {
+    const el = containerRef.current;
+    const chart = chartRef.current;
+    if (!el || !chart) return false;
+    const rect = el.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    let axisW = 0;
+    let timeH = 0;
+    try {
+      axisW = chart.priceScale("right").width();
+      timeH = chart.timeScale().height();
+    } catch {
+      return false;
+    }
+    if (axisW <= 0) return false;
+    return x >= el.clientWidth - axisW - 1 && y <= el.clientHeight - timeH;
+  }, []);
+
+  const applyPriceAxisZoom = useCallback((ev: WheelEvent) => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const scale = chart.priceScale("right");
+    const opts = scale.options();
+    const next = nextPriceMargins(opts.scaleMargins, ev.deltaY < 0 ? "in" : "out");
+    scale.applyOptions({ autoScale: true, scaleMargins: next });
+    scheduleOverlay();
+  }, [scheduleOverlay]);
+
+  const resetPriceMargins = useCallback(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.priceScale("right").applyOptions({
+      autoScale: true,
+      scaleMargins: { ...DEFAULT_PRICE_MARGINS },
+    });
+    scheduleOverlay();
+  }, [scheduleOverlay]);
+
+  const applyTimeZoom = useCallback((deltaY: number, clientX: number) => {
+    const chart = chartRef.current;
+    const el = containerRef.current;
+    if (!chart || !el || !deltaY) return;
+    const tsApi = chart.timeScale();
+    const range = tsApi.getVisibleLogicalRange();
+    if (!range) return;
+    const span = range.to - range.from;
+    if (!(span > 0)) return;
+    const factor = deltaY < 0 ? 0.9 : 1.1;
+    const nextSpan = Math.max(5, Math.min(20000, span * factor));
+    const rect = el.getBoundingClientRect();
+    let plotW = el.clientWidth;
+    try {
+      plotW = Math.max(40, el.clientWidth - chart.priceScale("right").width());
+    } catch {
+      // keep container width fallback
+    }
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / plotW));
+    const anchorLogical = range.from + span * ratio;
+    tsApi.setVisibleLogicalRange({
+      from: anchorLogical - nextSpan * ratio,
+      to: anchorLogical + nextSpan * (1 - ratio),
+    });
+  }, []);
 
   // Create chart once on mount.
   useEffect(() => {
@@ -1501,7 +1831,7 @@ export default function ChartPanel({
       },
       localization: {
         timeFormatter: (time: Time) => fmtDateTime(new Date(timeMapRef.current.toReal(Number(time)) * 1000)),
-        priceFormatter: (price: number) => price.toFixed(2),
+        priceFormatter: (price: number) => fmtPlainPriceDigits(price, decimalsRef.current),
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -1528,7 +1858,7 @@ export default function ChartPanel({
       borderDownColor: C.bear,
       wickUpColor: C.bull,
       wickDownColor: C.bear,
-      priceFormat: { type: "price", precision: 2, minMove: 0.01 },
+      priceFormat: { type: "price", precision: decimalsRef.current, minMove: 1 / 10 ** decimalsRef.current },
     });
     candleRef.current = candle;
 
@@ -1549,17 +1879,28 @@ export default function ChartPanel({
     };
     chart.subscribeClick(handleClick);
 
+    const clearHover = () => {
+      if (hoverBarRef.current !== null) {
+        hoverBarRef.current = null;
+        setHover(null);
+      }
+    };
     const handleCrosshair = (param: MouseEventParams) => {
       if (param.time === undefined || !param.point || param.point.x < 0 || param.point.y < 0) {
-        setHover(null);
+        clearHover();
         return;
       }
       const bar = timeMapRef.current.barByPlot.get(Number(param.time));
       if (!bar) {
-        setHover(null);
+        clearHover();
         return;
       }
-      setHover({ bar, x: param.point.x, y: param.point.y });
+      hoverPosRef.current = { x: param.point.x, y: param.point.y };
+      positionTooltipDom();
+      if (hoverBarRef.current?.ts !== bar.ts) {
+        hoverBarRef.current = bar;
+        setHover({ bar });
+      }
     };
     chart.subscribeCrosshairMove(handleCrosshair);
 
@@ -1569,29 +1910,11 @@ export default function ChartPanel({
     // Wheel over the right price axis zooms the price scale vertically (like
     // TradingView) instead of zooming the time axis. Drag on the axis and
     // double-click / double-tap to reset keep working as usual.
-    const isOverPriceAxis = (clientX: number, clientY: number): boolean => {
-      const rect = el.getBoundingClientRect();
-      const x = clientX - rect.left;
-      const y = clientY - rect.top;
-      let axisW = 0;
-      let timeH = 0;
-      try {
-        axisW = chart.priceScale("right").width();
-        timeH = chart.timeScale().height();
-      } catch {
-        return false;
-      }
-      if (axisW <= 0) return false;
-      return x >= el.clientWidth - axisW - 1 && y <= el.clientHeight - timeH;
-    };
     const onPriceAxisWheel = (ev: WheelEvent) => {
       if (!ev.deltaY || !isOverPriceAxis(ev.clientX, ev.clientY)) return;
       ev.preventDefault();
       ev.stopPropagation();
-      const scale = chart.priceScale("right");
-      const opts = scale.options();
-      const next = nextPriceMargins(opts.scaleMargins, ev.deltaY < 0 ? "in" : "out");
-      scale.applyOptions({ autoScale: true, scaleMargins: next });
+      applyPriceAxisZoom(ev);
     };
     const onPriceAxisDoubleClick = (ev: MouseEvent) => {
       if (!isOverPriceAxis(ev.clientX, ev.clientY)) return;
@@ -1599,11 +1922,7 @@ export default function ChartPanel({
       ev.stopPropagation();
       // Restore the default padding (also undoes wheel zoom margins), then let
       // auto-scale fit the visible bars again.
-      chart.priceScale("right").applyOptions({
-        autoScale: true,
-        scaleMargins: { ...DEFAULT_PRICE_MARGINS },
-      });
-      scheduleOverlay();
+      resetPriceMargins();
     };
     el.addEventListener("wheel", onPriceAxisWheel, { passive: false, capture: true });
     el.addEventListener("dblclick", onPriceAxisDoubleClick, true);
@@ -1645,9 +1964,61 @@ export default function ChartPanel({
       emaRef.current = null;
       tradePriceLinesRef.current = [];
     };
-  }, [scheduleOverlay]);
+  }, [scheduleOverlay, isOverPriceAxis, applyPriceAxisZoom, resetPriceMargins, positionTooltipDom]);
 
-  // Price data.
+  // Keep candle precision in sync when switching instruments of different tick sizes.
+  useEffect(() => {
+    candleRef.current?.applyOptions({
+      priceFormat: { type: "price", precision: decimals, minMove: 1 / 10 ** decimals },
+    });
+  }, [decimals]);
+
+  // Overlay canvas sits above the chart while a tool is active: forward wheel
+  // zoom, price-axis wheel/double-click reset, and text-note double-click edit.
+  useEffect(() => {
+    const canvas = drawingCanvasRef.current;
+    const el = containerRef.current;
+    if (!canvas || !el) return;
+    const onWheel = (ev: WheelEvent) => {
+      if (activeToolRef.current === "cursor") return;
+      if (isOverPriceAxis(ev.clientX, ev.clientY)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.deltaY) applyPriceAxisZoom(ev);
+        return;
+      }
+      ev.preventDefault();
+      ev.stopPropagation();
+      applyTimeZoom(ev.deltaY, ev.clientX);
+    };
+    const onDblClick = (ev: MouseEvent) => {
+      if (isOverPriceAxis(ev.clientX, ev.clientY)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        resetPriceMargins();
+        return;
+      }
+      if (activeToolRef.current !== "cursor" || !layersRef.current.drawings || textDraftRef.current) return;
+      const metrics = getStageMetrics();
+      const rect = el.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      const y = ev.clientY - rect.top;
+      if (metrics && (x < 0 || y < 0 || x > metrics.plotRight || y > metrics.plotBottom)) return;
+      const found = findDrawingAt(x, y);
+      if (found && found.kind === "text") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openTextEditorForDrawing(found);
+      }
+    };
+    const host = el.parentElement ?? el;
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    host.addEventListener("dblclick", onDblClick, true);
+    return () => {
+      canvas.removeEventListener("wheel", onWheel);
+      host.removeEventListener("dblclick", onDblClick, true);
+    };
+  }, [isOverPriceAxis, applyPriceAxisZoom, applyTimeZoom, resetPriceMargins, getStageMetrics, findDrawingAt, openTextEditorForDrawing]);
   const datasetKey = useMemo(
     () => `${bars.length}|${bars[0]?.ts ?? ""}|${bars[bars.length - 1]?.ts ?? ""}|${bars[0]?.session_date ?? ""}`,
     [bars]
@@ -1671,12 +2042,17 @@ export default function ChartPanel({
       const time = timeMap.toPlot(barTimeSec(b.ts));
       if (time !== null) {
         candle.update({ time, open: b.open, high: b.high, low: b.low, close: b.close });
-        if (compactSession && i > 0) {
-          const prevReal = barTimeSec(bars[i - 1].ts);
-          const prevPlot = timeMap.toPlot(prevReal);
-          if (prevPlot !== null && time - prevPlot > 1) ema.update({ time: (prevPlot + 1) as UTCTimestamp });
+        if (layersEmaRef.current) {
+          if (compactSession && i > 0) {
+            const prevReal = barTimeSec(bars[i - 1].ts);
+            const prevPlot = timeMap.toPlot(prevReal);
+            if (prevPlot !== null && time - prevPlot > 1) ema.update({ time: (prevPlot + 1) as UTCTimestamp });
+          }
+          if (b.ema20 !== null && b.ema20 !== undefined) ema.update({ time, value: b.ema20 });
+          emaDirtyRef.current = false;
+        } else {
+          emaDirtyRef.current = true;
         }
-        if (b.ema20 !== null && b.ema20 !== undefined) ema.update({ time, value: b.ema20 });
       }
     } else {
       candle.setData(
@@ -1687,28 +2063,12 @@ export default function ChartPanel({
             : [{ time, open: b.open, high: b.high, low: b.low, close: b.close }];
         })
       );
-      ema.setData(
-        bars.flatMap((b, i) => {
-          const time = timeMap.toPlot(barTimeSec(b.ts));
-          if (time === null) return [];
-          const points: ({ time: UTCTimestamp; value: number } | { time: UTCTimestamp })[] = [];
-          // In a compressed session view, break the EMA line at real-time jumps
-          // so two separate sessions are not visually joined together.
-          if (compactSession && i > 0) {
-            const prevReal = barTimeSec(bars[i - 1].ts);
-            if (barTimeSec(b.ts) - prevReal > 300) {
-              const prevPlot = timeMap.toPlot(prevReal);
-              if (prevPlot !== null && time - prevPlot > 1) {
-                points.push({ time: (prevPlot + 1) as UTCTimestamp });
-              }
-            }
-          }
-          if (b.ema20 !== null && b.ema20 !== undefined) {
-            points.push({ time, value: b.ema20 as number });
-          }
-          return points;
-        })
-      );
+      if (layersEmaRef.current) {
+        ema.setData(emaSeriesData(bars, timeMap, compactSession, intervalSecRef.current));
+        emaDirtyRef.current = false;
+      } else {
+        emaDirtyRef.current = true;
+      }
     }
 
     prevBarsMetaRef.current = { len: bars.length, firstTs, replay: replayActive };
@@ -1746,10 +2106,26 @@ export default function ChartPanel({
     scheduleOverlay();
   }, [bars, datasetKey, timeMap, replayActive, compactSession, scheduleOverlay]);
 
-  // EMA visibility.
+  // EMA visibility: sync data on when re-enabled after being hidden.
   useEffect(() => {
-    emaRef.current?.applyOptions({ visible: layers.ema });
+    const ema = emaRef.current;
+    if (!ema) return;
+    ema.applyOptions({ visible: layers.ema });
+    if (layers.ema && emaDirtyRef.current) {
+      ema.setData(emaSeriesData(barsRef.current, timeMapRef.current, compactSessionRef.current, intervalSecRef.current));
+      emaDirtyRef.current = false;
+    }
   }, [layers.ema]);
+
+  // Drop a stale hover tooltip if backstep / seek removes its bar from the dataset.
+  useEffect(() => {
+    const h = hoverBarRef.current;
+    if (!h) return;
+    if (!bars.some((b) => b.ts === h.ts)) {
+      hoverBarRef.current = null;
+      setHover(null);
+    }
+  }, [bars]);
 
   // View requests (recent / all).
   useEffect(() => {
@@ -1806,15 +2182,17 @@ export default function ChartPanel({
         } else {
           const pnl = f.pnl ?? 0;
           const label =
-            f.reason === "sl"
-              ? "止损"
-              : f.reason === "tp"
-                ? "止盈"
-                : f.reason === "reverse"
-                  ? "反手"
-                  : f.reason === "order"
-                    ? "挂单"
-                    : "平仓";
+            (f.reason as string) === "liquidation"
+              ? "强平"
+              : f.reason === "sl"
+                ? "止损"
+                : f.reason === "tp"
+                  ? "止盈"
+                  : f.reason === "reverse"
+                    ? "反手"
+                    : f.reason === "order"
+                      ? "挂单"
+                      : "平仓";
           markers.push({
             time: plot,
             position: f.side === "sell" ? "aboveBar" : "belowBar",
@@ -1901,8 +2279,8 @@ export default function ChartPanel({
 
   const hoverStyle = hover
     ? {
-        left: Math.max(8, Math.min(hover.x + 16, (containerRef.current?.clientWidth ?? 800) - 214)),
-        top: Math.max(8, Math.min(hover.y - 12, (containerRef.current?.clientHeight ?? 480) - 104)),
+        left: Math.max(8, Math.min(hoverPosRef.current.x + 16, (containerRef.current?.clientWidth ?? 800) - 214)),
+        top: Math.max(8, Math.min(hoverPosRef.current.y - 12, (containerRef.current?.clientHeight ?? 480) - 104)),
       }
     : undefined;
 
@@ -1930,10 +2308,10 @@ export default function ChartPanel({
             onPointerDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               e.stopPropagation();
-              if (e.key === "Enter") {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 commitTextDraft();
-              } else if (e.key === "Escape") {
+              } else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 cancelTextDraft();
               }
@@ -2041,7 +2419,7 @@ export default function ChartPanel({
         ))}
       </div>
       {hover && activeTool === "cursor" && (
-        <div className="chart-tooltip" style={hoverStyle}>
+        <div ref={tooltipRefCallback} className="chart-tooltip" style={hoverStyle}>
           <div className="tt-head">
             <span>{fmtDateTime(hover.bar.ts)}</span>
             <span className="tt-session">
@@ -2049,13 +2427,13 @@ export default function ChartPanel({
             </span>
           </div>
           <div className="tt-grid">
-            <span>开</span><b>{fmtPrice(hover.bar.open)}</b>
-            <span>高</span><b className="up">{fmtPrice(hover.bar.high)}</b>
-            <span>低</span><b className="down">{fmtPrice(hover.bar.low)}</b>
-            <span>收</span><b>{fmtPrice(hover.bar.close)}</b>
+            <span>开</span><b>{fmtPriceDigits(hover.bar.open, decimals)}</b>
+            <span>高</span><b className="up">{fmtPriceDigits(hover.bar.high, decimals)}</b>
+            <span>低</span><b className="down">{fmtPriceDigits(hover.bar.low, decimals)}</b>
+            <span>收</span><b>{fmtPriceDigits(hover.bar.close, decimals)}</b>
           </div>
           <div className="tt-foot">
-            {hover.bar.ema20 !== null ? `EMA20 ${fmtPlainPrice(hover.bar.ema20)}` : "未完成 / 预热"}
+            {hover.bar.ema20 !== null ? `EMA20 ${fmtPlainPriceDigits(hover.bar.ema20, decimals)}` : "未完成 / 预热"}
             {hover.bar.bar_type_zh ? ` · ${hover.bar.bar_type_zh}` : ""}
           </div>
           <div className="tt-replay">
@@ -2069,7 +2447,7 @@ export default function ChartPanel({
           ? "画线中：在图表上点击放置锚点（趋势线/射线/矩形/斐波那契 2 点，平行通道 3 点，文字单击后输入），Esc 取消；完成后回光标模式，可拖动控制点修改、Delete 删除选中画线"
           : replayActive
             ? "回放中：点击 K 线仅选择信号 K 线（需先退出回放才能重新选择回放起点，避免误触）；底部 BUY/SELL 市价开仓，拖动图中止损 / 止盈 / 挂单线改价；空格播放/暂停，Esc 退出"
-            : (hintIdle ?? "点击 K 线查看 OHLC 并可从该根开始回放；上方画线工具可手动画线（选中后可拖动控制点，Delete 删除）")}
+            : (hintIdle ?? "点击 K 线查看 OHLC 并可从该根开始回放；上方画线工具可手动画线（选中后可拖动控制点、双击文字修改，Delete 删除）")}
         {compactSession ? " · 时段连续视图（已压缩非所选时段空白，刻度为真实北京时间）" : ""}
       </div>
     </div>

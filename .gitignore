@@ -2,8 +2,9 @@ node_modules/
 dist-standalone/
 .vite/
 *.tsbuildinfo
+coverage/
 .DS_Store
 
 # Local datasets and process artifacts
-data/csv/
+data/
 work/

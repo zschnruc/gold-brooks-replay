@@ -268,12 +268,17 @@ export interface TvKlineRow {
   low: number;
   close: number;
   volume: number;
+  /** Trading session date (from TradingVue tradeDay for CN futures). */
+  session_date?: string;
 }
 
 export interface TvParseOptions {
   /** Spot gold (`X:GOLD`) uses Europe/Athens wall time; futures already use Beijing time. */
   athensWallTime: boolean;
   nowMs?: number;
+  priceDecimals?: number;
+  intervalMinutes?: number;
+  intervalLabel?: string;
 }
 
 export interface TvParseResult {
@@ -291,6 +296,22 @@ function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+function roundTo(n: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round((n + Number.EPSILON) * factor) / factor;
+}
+
+function formatTradeDay(raw: unknown): string | null {
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(raw ?? "").trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
 export function parseTradingVuePayload(payload: unknown, opts: TvParseOptions): TvParseResult {
   if (!payload || typeof payload !== "object") {
     throw new Error("TradingVue 返回内容不是 JSON 对象");
@@ -306,11 +327,13 @@ export function parseTradingVuePayload(payload: unknown, opts: TvParseOptions): 
   }
   const d = data as Record<string, unknown>;
   const kline = d.kline;
+  const label = opts.intervalLabel ?? "5 分钟";
   if (!Array.isArray(kline) || kline.length === 0) {
-    throw new Error("TradingVue 未返回 5 分钟 K 线（data.kline 为空）");
+    throw new Error(`TradingVue 未返回 ${label} K 线（data.kline 为空）`);
   }
   const nowMs = opts.nowMs ?? Date.now();
   const latestAllowed = formatBeijingKey(nowMs + 15 * 60000);
+  const decimals = opts.priceDecimals ?? 2;
   const eps = 1e-6;
   const byTime = new Map<string, TvKlineRow>();
   let skipped = 0;
@@ -322,13 +345,13 @@ export function parseTradingVuePayload(payload: unknown, opts: TvParseOptions): 
       skipped += 1;
       continue;
     }
-    const isDaily = /^\d{8}$/.test(String(item[0] ?? "").trim());
-    const key = opts.athensWallTime && !isDaily ? athensRawToBeijingKey(item[0]) : rawBeijingKey(item[0]);
+    const isDaily = opts.intervalMinutes === 1440 || /^\d{8}$/.test(String(item[0] ?? "").trim());
+    const key = opts.athensWallTime && !/^\d{8}$/.test(String(item[0] ?? "").trim()) ? athensRawToBeijingKey(item[0]) : rawBeijingKey(item[0]);
     if (!key) {
       skipped += 1;
       continue;
     }
-    if (key > latestAllowed) {
+    if (!isDaily && key > latestAllowed) {
       futureSkipped += 1;
       continue;
     }
@@ -349,14 +372,16 @@ export function parseTradingVuePayload(payload: unknown, opts: TvParseOptions): 
       skipped += 1;
       continue;
     }
+    const tradeDay = !opts.athensWallTime ? formatTradeDay(item[6]) : null;
     if (byTime.has(key)) duplicates += 1;
     byTime.set(key, {
       time: key,
-      open: round2(open),
-      high: round2(high),
-      low: round2(low),
-      close: round2(close),
+      open: roundTo(open, decimals),
+      high: roundTo(high, decimals),
+      low: roundTo(low, decimals),
+      close: roundTo(close, decimals),
       volume: Number.isFinite(volume) ? round2(volume) : 0,
+      ...(tradeDay ? { session_date: tradeDay } : {}),
     });
   }
 
@@ -364,7 +389,7 @@ export function parseTradingVuePayload(payload: unknown, opts: TvParseOptions): 
     .sort()
     .map((k) => byTime.get(k)!);
   if (rows.length === 0) {
-    throw new Error("TradingVue 5 分钟 K 线字段解析失败");
+    throw new Error(`TradingVue ${label} K 线字段解析失败`);
   }
   return {
     rows,
@@ -387,6 +412,8 @@ export interface RowsToBarsOptions {
   nowMs?: number;
   /** Used only for completeness; offline imports may contain non-5-minute bars. */
   intervalMinutes?: number;
+  /** True when row.time is the bar close stamp (CN futures / Tencent intraday). */
+  barEnd?: boolean;
 }
 
 export function rowsToBars(rows: TvKlineRow[], opts: RowsToBarsOptions): Bar[] {
@@ -422,10 +449,15 @@ export function rowsToBars(rows: TvKlineRow[], opts: RowsToBarsOptions): Bar[] {
       atr = (atr ?? tr) * (13 / 14) + tr * (1 / 14);
     }
     const range = r.high - r.low;
-    const sessionDate = r.time.slice(0, 10);
-    const daily = (opts.intervalMinutes ?? INTERVAL_MINUTES) >= 1440;
+    const sessionDate = r.session_date ?? r.time.slice(0, 10);
+    const intervalMinutes = opts.intervalMinutes ?? INTERVAL_MINUTES;
+    const daily = intervalMinutes >= 1440;
     const goldSession = daily ? null : opts.athensGold ? goldSessionFor(r.time) : futuresSessionFor(r.time);
-    const closeMs = beijingKeyToUtcMs(r.time) + (opts.intervalMinutes ?? INTERVAL_MINUTES) * 60000;
+    // Bar-end intraday stamps close at ts; bar-start stamps close at ts + interval; daily at next midnight Beijing.
+    // Only the latest bar can still be forming — any row followed by a newer bar is complete.
+    const closeMs = opts.barEnd && !daily
+      ? beijingKeyToUtcMs(r.time)
+      : beijingKeyToUtcMs(r.time) + intervalMinutes * 60000;
     out.push({
       ts: r.time,
       session_date: sessionDate,
@@ -434,7 +466,8 @@ export function rowsToBars(rows: TvKlineRow[], opts: RowsToBarsOptions): Bar[] {
       high: r.high,
       low: r.low,
       close: r.close,
-      is_complete: nowMs >= closeMs,
+      volume: r.volume,
+      is_complete: i < rows.length - 1 || nowMs >= closeMs,
       ema20: Math.round(ema20 * 10000) / 10000,
       ema50: Math.round(ema50 * 10000) / 10000,
       atr: atr !== null ? Math.round(atr * 10000) / 10000 : null,
@@ -492,6 +525,8 @@ export interface FetchTvBarsResult {
     duplicates: number;
     fetchedAt: string;
     fetchedMs: number;
+    /** True when bar.ts is a bar-close stamp (CN futures / Tencent intraday), false for gold and daily. */
+    bar_end_time?: boolean;
   };
 }
 
@@ -501,43 +536,70 @@ export async function fetchTradingVueBars(inst: InstrumentInfo, opts: FetchTvBar
   const doFetch = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const timeoutMs = opts.timeoutMs ?? 15000;
   const ctrl = new AbortController();
-  const onAbort = () => ctrl.abort();
+  let timedOut = false;
+  let rejectGuard: ((reason: Error) => void) | null = null;
+  const guard = new Promise<never>((_, reject) => {
+    rejectGuard = reject;
+  });
+  const onAbort = () => {
+    ctrl.abort();
+    rejectGuard?.(new Error("请求已取消"));
+  };
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+    rejectGuard?.(new Error(`TradingVue 请求超时（${Math.round(timeoutMs / 1000)} 秒）`));
+  }, timeoutMs);
   if (opts.signal) {
-    if (opts.signal.aborted) ctrl.abort();
+    if (opts.signal.aborted) onAbort();
     else opts.signal.addEventListener("abort", onAbort, { once: true });
   }
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  let res: Response;
+
+  let payload: unknown;
   try {
-    res = await doFetch(url, {
-      method: "GET",
-      mode: "cors",
-      cache: "no-store",
-      headers: { Accept: "application/json, text/plain, */*" },
-      signal: ctrl.signal,
-    });
+    if (ctrl.signal.aborted && opts.signal?.aborted) throw new Error("请求已取消");
+    const res = await Promise.race([
+      doFetch(url, {
+        method: "GET",
+        mode: "cors",
+        cache: "no-store",
+        headers: { Accept: "application/json, text/plain, */*" },
+        signal: ctrl.signal,
+      }),
+      guard,
+    ]);
+    if (!res.ok) throw new Error(`TradingVue 接口 HTTP ${res.status}`);
+    try {
+      payload = await Promise.race([res.json(), guard]);
+    } catch (e) {
+      if (opts.signal?.aborted || timedOut) throw e;
+      throw new Error("TradingVue 返回内容不是合法 JSON");
+    }
   } catch (e) {
     if (opts.signal?.aborted) throw new Error("请求已取消");
+    if (timedOut) throw new Error(`TradingVue 请求超时（${Math.round(timeoutMs / 1000)} 秒）`);
     const reason = e instanceof Error ? e.message : String(e);
+    if (reason.startsWith("TradingVue ") || reason === "请求已取消") throw e;
     if (/abort/i.test(reason)) throw new Error(`TradingVue 请求超时（${Math.round(timeoutMs / 1000)} 秒）`);
     throw new Error(`无法连接 TradingVue 行情接口：${reason}`);
   } finally {
     clearTimeout(timer);
+    rejectGuard = null;
     opts.signal?.removeEventListener("abort", onAbort);
   }
-  if (!res.ok) throw new Error(`TradingVue 接口 HTTP ${res.status}`);
-  let payload: unknown;
-  try {
-    payload = await res.json();
-  } catch (e) {
-    if (opts.signal?.aborted) throw new Error("请求已取消");
-    throw new Error("TradingVue 返回内容不是合法 JSON");
-  }
+
   const nowMs = opts.nowMs ?? Date.now();
   const athensGold = inst.market === "xauusd";
-  const parsed = parseTradingVuePayload(payload, { athensWallTime: athensGold, nowMs });
-  const bars = rowsToBars(parsed.rows, { athensGold, nowMs, intervalMinutes: timeframe.minutes });
-  if (bars.length === 0) throw new Error("TradingVue 未返回有效 K 线");
+  const barEnd = !athensGold && timeframe.minutes < 1440;
+  const parsed = parseTradingVuePayload(payload, {
+    athensWallTime: athensGold,
+    nowMs,
+    priceDecimals: inst.price_decimals,
+    intervalMinutes: timeframe.minutes,
+    intervalLabel: timeframe.name,
+  });
+  const bars = rowsToBars(parsed.rows, { athensGold, nowMs, intervalMinutes: timeframe.minutes, barEnd });
+  if (bars.length === 0) throw new Error(`TradingVue 未返回有效${timeframe.name} K 线`);
   return {
     bars,
     rows: parsed.rows,
@@ -551,6 +613,7 @@ export async function fetchTradingVueBars(inst: InstrumentInfo, opts: FetchTvBar
       duplicates: parsed.duplicates,
       fetchedAt: new Date(nowMs).toISOString(),
       fetchedMs: nowMs,
+      bar_end_time: barEnd,
     },
   };
 }

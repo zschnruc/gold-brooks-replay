@@ -1,4 +1,4 @@
-import { parseOfflineCsv, type OfflineImportOptions } from "./offlineData";
+import { parseOfflineCsv, type OfflineImportOptions } from "./offlineData.ts";
 
 interface ParseRequest {
   text: string;

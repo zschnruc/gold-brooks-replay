@@ -5,6 +5,8 @@
  * A drawing anchors to bar timestamps (not indices) so it survives data
  * refreshes / replays; prices are in the instrument's quote currency.
  */
+import { drawingHandleSpecs } from "./drawingGeometry.ts";
+
 export type DrawingKind =
   | "trendline"
   | "ray"
@@ -51,7 +53,7 @@ export const DRAWING_TOOLS: DrawingToolMeta[] = [
   { kind: "channel", label: "平行通道", hint: "两点定主线，第三点确定通道宽度" },
   { kind: "rect", label: "矩形", hint: "两个对角点确定价格 / 时间区间" },
   { kind: "fib", label: "斐波那契回撤", hint: "两点定高低点，自动标注回撤位" },
-  { kind: "text", label: "文字标注", hint: "单击放置文字说明" },
+  { kind: "text", label: "文字标注", hint: "单击放置文字说明，光标模式下双击已有文字可修改" },
 ];
 
 export const DRAWING_KINDS: DrawingKind[] = DRAWING_TOOLS.map((t) => t.kind);
@@ -80,9 +82,7 @@ export function requiredClicks(kind: DrawingKind): number {
 
 /** Number of draggable control points rendered for a drawing. */
 export function handleCount(drawing: Pick<Drawing, "kind" | "points">): number {
-  if (drawing.kind === "hline" || drawing.kind === "vline") return 0;
-  if (drawing.kind === "channel") return Math.min(drawing.points.length, 2) + 1;
-  return Math.min(drawing.points.length, 2);
+  return drawingHandleSpecs(drawing).length;
 }
 
 /** Fibonacci retracement price between start (level 0) and end (level 1). */
@@ -199,8 +199,8 @@ export function loadDrawings(symbol: string): Drawing[] {
   }
 }
 
-export function saveDrawings(symbol: string, drawings: Drawing[]): void {
-  if (typeof window === "undefined") return;
+export function saveDrawings(symbol: string, drawings: Drawing[]): boolean {
+  if (typeof window === "undefined") return true;
   try {
     const key = drawingsStorageKey(symbol);
     if (!drawings.length) {
@@ -208,7 +208,8 @@ export function saveDrawings(symbol: string, drawings: Drawing[]): void {
     } else {
       window.localStorage.setItem(key, JSON.stringify(drawings));
     }
+    return true;
   } catch {
-    // ignore storage failures (quota / privacy mode)
+    return false;
   }
 }

@@ -12,6 +12,7 @@ function base({ size = 16, ...props }: IconProps) {
     strokeWidth: 1.8,
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
+    "aria-hidden": true as const,
     ...props,
   };
 }
@@ -28,24 +29,6 @@ export const DownloadIcon = (p: IconProps) => (
     <path d="M12 3v12" />
     <path d="M7 10l5 5 5-5" />
     <path d="M4 21h16" />
-  </svg>
-);
-
-export const PlusIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M12 5v14M5 12h14" />
-  </svg>
-);
-
-export const ChevronRightIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M9 6l6 6-6 6" />
-  </svg>
-);
-
-export const ChevronLeftIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M15 6l-6 6 6 6" />
   </svg>
 );
 
@@ -70,13 +53,6 @@ export const CloseIcon = (p: IconProps) => (
 export const CheckIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M4 12.5l5 5L20 6.5" />
-  </svg>
-);
-
-export const EditIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z" />
-    <path d="M13.5 6.5l3 3" />
   </svg>
 );
 
@@ -147,12 +123,6 @@ export const ZoomInIcon = (p: IconProps) => (
   <svg {...base(p)}>
     <circle cx="11" cy="11" r="7" />
     <path d="M21 21l-4.3-4.3M11 8v6M8 11h6" />
-  </svg>
-);
-
-export const ExpandIcon = (p: IconProps) => (
-  <svg {...base(p)}>
-    <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
   </svg>
 );
 

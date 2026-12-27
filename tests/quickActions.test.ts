@@ -37,6 +37,7 @@ function makeBar(ts: string, o: number, h: number, l: number, c: number, extra: 
     bar_type_zh: null,
     market_cycle: null,
     ...extra,
+    volume: extra.volume ?? 0,
   };
 }
 
@@ -152,7 +153,7 @@ test("UI wiring: one-click close in the always-visible ticket strip, stats reset
   // Ticket strip renders the one-click close next to the open position chip.
   const ticket = dock.slice(dock.indexOf('<div className="tv-ticket">'));
   assert.match(ticket, /className="tv-close-all-btn"/);
-  assert.match(ticket, /onClick=\{onCloseAll\}/);
+  assert.match(ticket, /onClick=\{handleCloseAll\}/);
   assert.match(ticket, /一键平仓/);
   assert.match(dock, /onCloseAll: \(\) => void;/);
   assert.match(dock, /onResetStats: \(\) => void;/);

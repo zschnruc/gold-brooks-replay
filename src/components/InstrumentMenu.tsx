@@ -50,6 +50,7 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -61,6 +62,7 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
         ev.preventDefault();
         ev.stopPropagation();
         setOpen(false);
+        triggerRef.current?.focus();
       }
     };
     document.addEventListener("pointerdown", onDown, true);
@@ -97,20 +99,20 @@ export default function InstrumentMenu({ value, instruments, activeInfo, busy = 
   const currentTag = marketTag(current?.market);
 
   const pick = (symbol: string) => {
-    if (busy) return;
     setOpen(false);
-    if (symbol !== value) onSelect(symbol);
+    onSelect(symbol);
   };
 
   return (
     <div className="instrument-menu" ref={rootRef}>
       <button
+        ref={triggerRef}
         type="button"
-        className={`instrument-trigger ${open ? "open" : ""}`}
+        className={`instrument-trigger ${open ? "open" : ""} ${busy ? "busy" : ""}`}
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        disabled={busy}
+        aria-busy={busy}
         title="切换黄金、期货、股票、ETF 或指数"
       >
         <span className="instrument-trigger-icon"><MarketIcon /></span>

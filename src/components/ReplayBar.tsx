@@ -56,7 +56,7 @@ export default function ReplayBar({
     if (active || !firstBar) return;
     setTargetTime(toReplayInputValue(firstBar.ts));
     setTimeError("");
-  }, [active, firstBar?.ts]);
+  }, [active, firstBar]);
 
   if (!active) {
     const submitTime = (event: FormEvent) => {
@@ -84,7 +84,6 @@ export default function ReplayBar({
         </button>
         <form className="replay-time-form" onSubmit={submitTime}>
           <label>
-            <span className="sr-only">回放开始时间（北京时间）</span>
             <input
               type="datetime-local"
               value={targetTime}
@@ -139,6 +138,7 @@ export default function ReplayBar({
           type="button"
           className="replay-btn replay-play"
           onClick={onTogglePlay}
+          aria-label={playing ? "暂停回放" : "播放回放"}
           title={playing ? "暂停（空格）" : atEnd ? "从头重播（空格）" : "播放（空格）"}
         >
           {playing ? <PauseIcon size={17} /> : <PlayIcon size={17} />}

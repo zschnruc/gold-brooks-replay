@@ -7,7 +7,7 @@ export const DEFAULT_INSTRUMENT = "XAUUSD";
 const CUSTOM_FUTURES_RE = /^(?:[A-Z]{1,3}0|[A-Z]{1,2}\d{3,4})$/;
 const CN_SECURITY_RE = /^(?:(?:SH|SZ|BJ)?\d{6})$/;
 const HK_STOCK_RE = /^HK\d{5}$/;
-const US_STOCK_RE = /^US[A-Z]{1,8}\.(?:OQ|N)$/;
+const US_STOCK_RE = /^US[A-Z]{1,8}(?:\.[A-Z])?\.(?:OQ|N)$/;
 const SYMBOL_RE = /^[A-Z0-9.]{2,16}$/;
 
 export function normalizeSymbolInput(raw: string): string {
