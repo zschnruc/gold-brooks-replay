@@ -211,7 +211,7 @@ function BracketInput({
       placeholder={kind === "stop" ? "设止损" : "设止盈"}
       inputMode="decimal"
       aria-label={kind === "stop" ? "止损价" : "止盈价"}
-      title={kind === "stop" ? "输入止损价后回车生效，清空可移除止损" : "输入止盈价后回车生效，清空可移除止盈"}
+      title={kind === "stop" ? "输入止损价回车生效（自下一根 K 线起盘中触及即按止损价平仓），清空移除" : "输入止盈价回车生效（自下一根 K 线起盘中触及即按止盈价平仓），清空移除"}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -611,7 +611,7 @@ export default function TradeDock({
   };
 
   const exportCsv = () => {
-    const csv = tradesToCsv(history, { currency, qtyUnit });
+    const csv = tradesToCsv(history, { currency, qtyUnit, priceDecimals: decimals });
     const withBom = csv.startsWith("\uFEFF") ? csv : `\uFEFF${csv}`;
     const blob = new Blob([withBom], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -852,7 +852,7 @@ export default function TradeDock({
                 </div>
                 <div className="tv-account-foot">
                   <span className="tv-note">
-                    模拟账户规则：市价单按当前回放 K 线收盘价成交；限价 / 止损挂单及止损止盈从下一根 K 线起按 OHLC 路径撮合（阳线先低后高、阴线先高后低，跳空按开盘价成交）；不计手续费、点差与滑点。
+                    模拟账户规则：市价单与手动平仓按当前回放 K 线收盘价成交；限价 / 止损挂单及止损止盈从下一根 K 线起按 OHLC 路径撮合，盘中触及即按触发价成交（非收盘价），开盘跳空越过价位按开盘价成交（阳线先低后高、阴线先高后低）；不计手续费、点差与滑点。
                   </span>
                   <button type="button" className="tv-mini-btn danger" onClick={onResetAccount}>
                     重置模拟账户
@@ -998,7 +998,7 @@ export default function TradeDock({
             </div>
             <p className="tv-pop-hint">
               {position.side === "buy" ? "多头" : "空头"} {fmtQty(position.qty)} {qtyUnit}，开仓均价 {priceText(position.avg_price)}，当前价{" "}
-              {priceText(lastPrice ?? position.last_price)}。修改后从下一根 K 线起生效；清空可移除。
+              {priceText(lastPrice ?? position.last_price)}。修改自下一根 K 线起生效：盘中触及即按止损/止盈价平仓（非收盘价），开盘跳空越过价位按开盘价成交；清空可移除。
             </p>
             <div className="tv-pop-grid two">
               <label>
@@ -1027,8 +1027,9 @@ export default function TradeDock({
                 {(() => {
                   const s = parseNum(bracketDraft.stop)!;
                   const t = parseNum(bracketDraft.target)!;
-                  const risk = Math.abs(position.avg_price - s) * position.qty;
-                  const reward = Math.abs(t - position.avg_price) * position.qty;
+                  const mult = spec?.multiplier ?? 1;
+                  const risk = Math.abs(position.avg_price - s) * position.qty * mult;
+                  const reward = Math.abs(t - position.avg_price) * position.qty * mult;
                   return (
                     <>
                       风险 <b>{money(risk)}</b> · 潜在盈利 <b>{money(reward)}</b> · 盈亏比{" "}

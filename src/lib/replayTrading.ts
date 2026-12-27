@@ -1480,10 +1480,13 @@ export function orderKindCN(kind: PendingKind): string {
 
 export function tradesToCsv(
   history: ClosedTrade[],
-  opts?: { currency?: string; qtyUnit?: string }
+  opts?: { currency?: string; qtyUnit?: string; priceDecimals?: number }
 ): string {
   const currency = opts?.currency ?? "USD";
   const qtyUnit = opts?.qtyUnit ?? "盎司";
+  const priceDecimals = opts?.priceDecimals !== undefined && Number.isFinite(opts.priceDecimals)
+    ? Math.max(0, Math.min(10, Math.floor(opts.priceDecimals)))
+    : 2;
   const header = [
     "序号",
     "开仓时间(北京时间)",
@@ -1506,8 +1509,8 @@ export function tradesToCsv(
       t.exit_bar_ts,
       t.position_side === "buy" ? "多" : "空",
       String(t.qty),
-      t.entry_avg.toFixed(2),
-      t.exit_price.toFixed(2),
+      t.entry_avg.toFixed(priceDecimals),
+      t.exit_price.toFixed(priceDecimals),
       closeReasonCN(t.reason),
       String(t.bars_held),
       t.pnl.toFixed(2),

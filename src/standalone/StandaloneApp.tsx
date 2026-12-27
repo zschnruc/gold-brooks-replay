@@ -674,6 +674,7 @@ export default function StandaloneApp() {
         showToast({ type: "error", message: err });
         return;
       }
+      setReplayPlaying(false);
       const cmd: Omit<TradeCommand, "id" | "created_at"> = { type: "bracket", bar_ts: ctx.bar.ts };
       if (patch.stop !== undefined) cmd.stop = nextStop;
       if (patch.target !== undefined) cmd.target = nextTarget;

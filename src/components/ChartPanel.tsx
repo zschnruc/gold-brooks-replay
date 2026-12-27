@@ -2176,7 +2176,7 @@ export default function ChartPanel({
             position: f.side === "buy" ? "belowBar" : "aboveBar",
             shape: f.side === "buy" ? "arrowUp" : "arrowDown",
             color: f.side === "buy" ? C.bull : C.bear,
-            text: denseView ? "" : `${f.side === "buy" ? "买" : "卖"} ${fmtQty(f.qty)}`,
+            text: denseView ? "" : `${f.side === "buy" ? "买" : "卖"} ${fmtQty(f.qty)} @ ${fmtPlainPriceDigits(f.price, priceDecimals)}`,
             size: 1.05,
           });
         } else {
@@ -2198,7 +2198,7 @@ export default function ChartPanel({
             position: f.side === "sell" ? "aboveBar" : "belowBar",
             shape: "circle",
             color: pnl > 0 ? C.bull : pnl < 0 ? C.bear : C.text,
-            text: denseView ? "" : `${label} ${tradeMoneySigned(pnl, trading.account.currency)}`,
+            text: denseView ? "" : `${label} @ ${fmtPlainPriceDigits(f.price, priceDecimals)} (${tradeMoneySigned(pnl, trading.account.currency)})`,
             size: 0.95,
           });
         }
@@ -2208,7 +2208,7 @@ export default function ChartPanel({
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     candle.setMarkers(markers);
     scheduleOverlay();
-  }, [trading, layers, denseView, timeMap, scheduleOverlay]);
+  }, [trading, layers, denseView, timeMap, scheduleOverlay, priceDecimals]);
 
   useEffect(() => {
     applyMarkers();
