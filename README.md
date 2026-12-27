@@ -98,4 +98,14 @@ src/
   lib/                         replayTrading（撮合引擎）/ chartDrawings / chartLayers / sessionBands（日盘夜盘、亚欧美盘分组）/ chartZoom（价格轴缩放）/ format / instruments
   types.ts  styles.css
 tests/                         node:test 单测（node --test tests/*.test.ts；含 responsiveLayout 布局约束回归）
+data/csv/                      可供页面导入的本地 CSV 数据
+data/samples/                  CSV 示例文件
+work/scripts/                  数据下载、构建、校验与分析脚本
+work/raw/                      原始行情、压缩包与分页数据
+work/probes/                   数据源接口探测与调研结果
+work/network/                  网络与 GitHub 访问排障记录
+work/vendor/                   第三方源码参考资料
+work/scratch/                  临时试验目录
 ```
+
+本地数据与 `work/` 过程文件均已加入 `.gitignore`，不会被误提交到应用仓库。数据处理脚本统一从 `work/scripts/` 运行，脚本内部使用工作区绝对定位，不依赖当前命令行所在目录。

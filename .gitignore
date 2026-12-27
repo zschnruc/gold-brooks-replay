@@ -3,3 +3,7 @@ dist-standalone/
 .vite/
 *.tsbuildinfo
 .DS_Store
+
+# Local datasets and process artifacts
+data/csv/
+work/
