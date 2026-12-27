@@ -247,6 +247,8 @@ export interface TradingResult {
   last_bar_ts: string | null;
   cursor_index: number;
   last_rejection?: string | null;
+  /** Contract multiplier applied to P&L, risk and reward amounts. */
+  multiplier?: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1084,6 +1086,7 @@ export function createTradingEvaluator(
       last_bar_ts: lastBar ? lastBar.ts : null,
       cursor_index: end,
       last_rejection: lastRejection,
+      multiplier,
     };
   };
 

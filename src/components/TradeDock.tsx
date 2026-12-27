@@ -1025,8 +1025,8 @@ export default function TradeDock({
             {bracketDraft.stop.trim() !== "" && bracketDraft.target.trim() !== "" && parseNum(bracketDraft.stop) !== null && parseNum(bracketDraft.target) !== null && (
               <div className="tv-pop-calc">
                 {(() => {
-                  const s = parseNum(bracketDraft.stop)!;
-                  const t = parseNum(bracketDraft.target)!;
+                  const s = roundToDecimals(parseNum(bracketDraft.stop)!, decimals);
+                  const t = roundToDecimals(parseNum(bracketDraft.target)!, decimals);
                   const mult = spec?.multiplier ?? 1;
                   const risk = Math.abs(position.avg_price - s) * position.qty * mult;
                   const reward = Math.abs(t - position.avg_price) * position.qty * mult;

@@ -1363,9 +1363,15 @@ export default function ChartPanel({
             draggable: false,
           });
         }
+        const mult = tr.multiplier ?? 1;
         if (stopPrice !== null) {
           const y = yOf(stopPrice);
           if (y !== null) {
+            // Use engine risk_amount (with contract multiplier) so the tag matches actual SL loss;
+            // while dragging preview live with the same multiplier.
+            const riskValue = dragNow?.kind === "stop"
+              ? Math.abs(pos.avg_price - stopPrice) * pos.qty * mult
+              : (pos.risk_amount ?? Math.abs(pos.avg_price - stopPrice) * pos.qty * mult);
             tradeLines.push({
               key: "pos-stop",
               kind: "stop",
@@ -1373,7 +1379,7 @@ export default function ChartPanel({
               top: 0,
               price: stopPrice,
               label: `止损 ${fmtPlainPriceDigits(stopPrice, decimals)}`,
-              sub: `风险 ${tradeMoney(Math.abs(pos.avg_price - stopPrice) * pos.qty, tr?.account.currency)}`,
+              sub: `风险 ${tradeMoney(riskValue, tr?.account.currency)}`,
               tone: "sl",
               draggable: true,
             });
@@ -1382,6 +1388,9 @@ export default function ChartPanel({
         if (targetPrice !== null) {
           const y = yOf(targetPrice);
           if (y !== null) {
+            const rewardValue = dragNow?.kind === "target"
+              ? Math.abs(targetPrice - pos.avg_price) * pos.qty * mult
+              : (pos.reward_amount ?? Math.abs(targetPrice - pos.avg_price) * pos.qty * mult);
             tradeLines.push({
               key: "pos-target",
               kind: "target",
@@ -1389,7 +1398,7 @@ export default function ChartPanel({
               top: 0,
               price: targetPrice,
               label: `止盈 ${fmtPlainPriceDigits(targetPrice, decimals)}`,
-              sub: `目标 ${tradeMoney(Math.abs(targetPrice - pos.avg_price) * pos.qty, tr?.account.currency)}`,
+              sub: `目标 ${tradeMoney(rewardValue, tr?.account.currency)}`,
               tone: "tp",
               draggable: true,
             });
