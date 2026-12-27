@@ -275,21 +275,21 @@ function triggerRank(t: Trigger): number {
 /* Core evaluation                                                     */
 /* ------------------------------------------------------------------ */
 
-export function evaluateTrading(
+export function createTradingEvaluator(
   commands: TradeCommand[],
   bars: Bar[],
-  cursorIndex: number,
   opts?: { currency?: PaperCurrency }
-): TradingResult {
+): (cursorIndex: number) => TradingResult {
   const accountCurrency: PaperCurrency = opts?.currency ?? "USD";
   const n = bars.length;
-  const end = n === 0 ? -1 : Math.max(0, Math.min(Math.floor(cursorIndex), n - 1));
 
   let balance = PAPER_INITIAL_BALANCE;
   let position: PositionInternal | null = null;
   let working: WorkingOrderInternal[] = [];
-  const fills: TradeFill[] = [];
-  const history: ClosedTrade[] = [];
+  let fills: TradeFill[] = [];
+  let history: ClosedTrade[] = [];
+  let nextIndex = 0;
+  let processedEnd = -1;
 
   const indexByTs = new Map<string, number>();
   bars.forEach((b, i) => {
@@ -297,15 +297,23 @@ export function evaluateTrading(
   });
 
   const commandsByIndex = new Map<number, TradeCommand[]>();
-  if (end >= 0) {
-    for (const cmd of commands) {
-      const idx = indexByTs.get(cmd.bar_ts);
-      if (idx === undefined || idx > end) continue;
-      const list = commandsByIndex.get(idx);
-      if (list) list.push(cmd);
-      else commandsByIndex.set(idx, [cmd]);
-    }
+  for (const cmd of commands) {
+    const idx = indexByTs.get(cmd.bar_ts);
+    if (idx === undefined) continue;
+    const list = commandsByIndex.get(idx);
+    if (list) list.push(cmd);
+    else commandsByIndex.set(idx, [cmd]);
   }
+
+  const reset = () => {
+    balance = PAPER_INITIAL_BALANCE;
+    position = null;
+    working = [];
+    fills = [];
+    history = [];
+    nextIndex = 0;
+    processedEnd = -1;
+  };
 
   const collectTriggers = (): Trigger[] => {
     const list: Trigger[] = [];
@@ -605,26 +613,31 @@ export function evaluateTrading(
     }
   };
 
-  for (let i = 0; i <= end; i++) {
-    const bar = bars[i];
-    processOpen(bar, i);
-    // Up bar: open -> low -> high -> close. Down bar: open -> high -> low -> close.
-    const first = bar.close >= bar.open ? bar.low : bar.high;
-    const second = bar.close >= bar.open ? bar.high : bar.low;
-    let cursorPrice = bar.open;
-    for (const point of [first, second, bar.close]) {
-      processMove(bar, i, cursorPrice, point);
-      cursorPrice = point;
+  return (cursorIndex: number): TradingResult => {
+    const end = n === 0 ? -1 : Math.max(0, Math.min(Math.floor(cursorIndex), n - 1));
+    if (end < processedEnd) reset();
+    for (let i = nextIndex; i <= end; i++) {
+      const bar = bars[i];
+      processOpen(bar, i);
+      // Up bar: open -> low -> high -> close. Down bar: open -> high -> low -> close.
+      const first = bar.close >= bar.open ? bar.low : bar.high;
+      const second = bar.close >= bar.open ? bar.high : bar.low;
+      let cursorPrice = bar.open;
+      for (const point of [first, second, bar.close]) {
+        processMove(bar, i, cursorPrice, point);
+        cursorPrice = point;
+      }
+      const cmds = commandsByIndex.get(i);
+      if (cmds) {
+        for (const cmd of cmds) applyCommand(cmd, bar, i);
+      }
     }
-    const cmds = commandsByIndex.get(i);
-    if (cmds) {
-      for (const cmd of cmds) applyCommand(cmd, bar, i);
-    }
-  }
+    nextIndex = end + 1;
+    processedEnd = end;
 
-  /* ---------------- Snapshot views ---------------- */
+    /* ---------------- Snapshot views ---------------- */
 
-  const lastBar = end >= 0 ? bars[end] : null;
+    const lastBar = end >= 0 ? bars[end] : null;
   const lastPrice = lastBar ? lastBar.close : null;
 
   // Read through a helper: TypeScript's control-flow analysis cannot see writes
@@ -704,18 +717,29 @@ export function evaluateTrading(
     max_drawdown_pct: stats.max_drawdown_pct,
   };
 
-  return {
-    account,
-    position: positionView,
-    orders,
-    fills,
-    history,
-    stats,
-    equity_curve: equityCurve,
-    last_price: lastPrice,
-    last_bar_ts: lastBar ? lastBar.ts : null,
-    cursor_index: end,
+    return {
+      account,
+      position: positionView,
+      orders,
+      fills,
+      history,
+      stats,
+      equity_curve: equityCurve,
+      last_price: lastPrice,
+      last_bar_ts: lastBar ? lastBar.ts : null,
+      cursor_index: end,
+    };
   };
+}
+
+/** One-shot API retained for imports, exports and deterministic regression tests. */
+export function evaluateTrading(
+  commands: TradeCommand[],
+  bars: Bar[],
+  cursorIndex: number,
+  opts?: { currency?: PaperCurrency }
+): TradingResult {
+  return createTradingEvaluator(commands, bars, opts)(cursorIndex);
 }
 
 /* ------------------------------------------------------------------ */

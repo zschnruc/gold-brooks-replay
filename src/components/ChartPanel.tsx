@@ -296,19 +296,30 @@ export default function ChartPanel({
   // In a session-only view, map the visible bars onto a continuous timeline so
   // hidden sessions do not leave huge empty gaps while keeping real timestamps
   // for axis labels, tooltips and annotations.
+  const timeMapCacheRef = useRef<{
+    bars: Bar[];
+    compact: boolean;
+    map: TimeMap;
+    plotByReal: Map<number, number>;
+    realByPlot: Map<number, number>;
+  } | null>(null);
   const timeMap = useMemo<TimeMap>(() => {
-    const plotByReal = new Map<number, number>();
-    const realByPlot = new Map<number, number>();
-    const barByPlot = new Map<number, Bar>();
+    const cache = timeMapCacheRef.current;
+    const canAppend = cache && cache.compact === compactSession && cache.bars.length + 1 === bars.length
+      && cache.bars[cache.bars.length - 1]?.ts === bars[bars.length - 2]?.ts;
+    const plotByReal = canAppend ? cache.plotByReal : new Map<number, number>();
+    const realByPlot = canAppend ? cache.realByPlot : new Map<number, number>();
+    const barByPlot = canAppend ? cache.map.barByPlot : new Map<number, Bar>();
     const anchor = bars.length ? barTimeSec(bars[0].ts) : 0;
-    bars.forEach((b, i) => {
+    for (let i = canAppend ? bars.length - 1 : 0; i < bars.length; i++) {
+      const b = bars[i];
       const real = barTimeSec(b.ts);
       const plot = compactSession ? anchor + i * 300 : real;
       plotByReal.set(real, plot);
       realByPlot.set(plot, real);
       barByPlot.set(plot, b);
-    });
-    return {
+    }
+    const map: TimeMap = canAppend ? cache.map : {
       toPlot: (realSec: number) =>
         compactSession
           ? ((plotByReal.get(realSec) ?? null) as UTCTimestamp | null)
@@ -316,6 +327,8 @@ export default function ChartPanel({
       toReal: (plotSec: number) => (compactSession ? (realByPlot.get(plotSec) ?? plotSec) : plotSec),
       barByPlot,
     };
+    timeMapCacheRef.current = { bars, compact: compactSession, map, plotByReal, realByPlot };
+    return map;
   }, [bars, compactSession]);
   const timeMapRef = useRef(timeMap);
   timeMapRef.current = timeMap;
@@ -341,9 +354,14 @@ export default function ChartPanel({
   // ------------------------------------------------------------------
   // Hand-drawn overlays (TradingView-style drawing tools)
   // ------------------------------------------------------------------
+  const idxCacheRef = useRef<{ bars: Bar[]; map: Map<string, number> } | null>(null);
   const idxByTs = useMemo(() => {
-    const map = new Map<string, number>();
-    bars.forEach((b, i) => map.set(b.ts, i));
+    const cache = idxCacheRef.current;
+    const canAppend = cache && cache.bars.length + 1 === bars.length
+      && cache.bars[cache.bars.length - 1]?.ts === bars[bars.length - 2]?.ts;
+    const map = canAppend ? cache.map : new Map<string, number>();
+    for (let i = canAppend ? bars.length - 1 : 0; i < bars.length; i++) map.set(bars[i].ts, i);
+    idxCacheRef.current = { bars, map };
     return map;
   }, [bars]);
   const idxByTsRef = useRef(idxByTs);
@@ -1013,10 +1031,13 @@ export default function ChartPanel({
     setDenseView((prev) => (prev === nextDense ? prev : nextDense));
     const bs = barsRef.current;
     const lv = layersRef.current;
+    const visibleFrom = Math.max(0, Math.floor(range?.from ?? bs.length - 120) - 1);
+    const visibleTo = Math.min(bs.length, Math.ceil(range?.to ?? bs.length) + 1);
     const seps: OverlayState["separators"] = [];
     const seen = new Set<string>();
     if (lv.sessions) {
-      for (const b of bs) {
+      for (let i = visibleFrom; i < visibleTo; i++) {
+        const b = bs[i];
         if (seen.has(b.session_date)) continue;
         seen.add(b.session_date);
         const plotTime = timeMapRef.current.toPlot(barTimeSec(b.ts));
@@ -1037,7 +1058,11 @@ export default function ChartPanel({
     const bands: SessionBandView[] = [];
     if (lv.sessionBands) {
       const tsApi = chart.timeScale();
-      for (const seg of buildSessionBands(bs)) {
+      // Only a small context around the viewport is needed for visible overlays.
+      const bandFrom = Math.max(0, visibleFrom - 400);
+      const visibleBars = bs.slice(bandFrom, visibleTo);
+      for (const localSeg of buildSessionBands(visibleBars)) {
+        const seg = { ...localSeg, startIdx: localSeg.startIdx + bandFrom, endIdx: localSeg.endIdx + bandFrom };
         // lightweight-charts only accepts integer logical indexes, so compute
         // the half-bar padding from a neighbouring bar instead of using x ± 0.5.
         const rawL = tsApi.logicalToCoordinate(seg.startIdx as unknown as Logical);
@@ -1740,59 +1765,68 @@ export default function ChartPanel({
     const ema = emaRef.current;
     if (!chart || !candle || !ema) return;
 
-    candle.setData(
-      bars.flatMap((b) => {
-        const time = timeMap.toPlot(barTimeSec(b.ts));
-        return time === null
-          ? []
-          : [{ time, open: b.open, high: b.high, low: b.low, close: b.close }];
-      })
-    );
-    ema.setData(
-      bars.flatMap((b, i) => {
-        const time = timeMap.toPlot(barTimeSec(b.ts));
-        if (time === null) return [];
-        const points: ({ time: UTCTimestamp; value: number } | { time: UTCTimestamp })[] = [];
-        // In a compressed session view, break the EMA line at real-time jumps
-        // so two separate sessions are not visually joined together.
-        if (compactSession && i > 0) {
-          const prevReal = barTimeSec(bars[i - 1].ts);
-          if (barTimeSec(b.ts) - prevReal > 300) {
-            const prevPlot = timeMap.toPlot(prevReal);
-            if (prevPlot !== null && time - prevPlot > 1) {
-              points.push({ time: (prevPlot + 1) as UTCTimestamp });
-            }
-          }
-        }
-        if (b.ema20 !== null && b.ema20 !== undefined) {
-          points.push({ time, value: b.ema20 as number });
-        }
-        return points;
-      })
-    );
-
     const prevMeta = prevBarsMetaRef.current;
     const firstTs = bars[0]?.ts ?? "";
+    const isReplayStep = replayActive && prevMeta !== null && prevMeta.replay
+      && prevMeta.firstTs === firstTs && Math.abs(bars.length - prevMeta.len) === 1;
+    const canAppend = isReplayStep && bars.length === prevMeta.len + 1;
+
+    if (canAppend) {
+      const i = bars.length - 1;
+      const b = bars[i];
+      const time = timeMap.toPlot(barTimeSec(b.ts));
+      if (time !== null) {
+        candle.update({ time, open: b.open, high: b.high, low: b.low, close: b.close });
+        if (compactSession && i > 0) {
+          const prevReal = barTimeSec(bars[i - 1].ts);
+          const prevPlot = timeMap.toPlot(prevReal);
+          if (prevPlot !== null && time - prevPlot > 1) ema.update({ time: (prevPlot + 1) as UTCTimestamp });
+        }
+        if (b.ema20 !== null && b.ema20 !== undefined) ema.update({ time, value: b.ema20 });
+      }
+    } else {
+      candle.setData(
+        bars.flatMap((b) => {
+          const time = timeMap.toPlot(barTimeSec(b.ts));
+          return time === null
+            ? []
+            : [{ time, open: b.open, high: b.high, low: b.low, close: b.close }];
+        })
+      );
+      ema.setData(
+        bars.flatMap((b, i) => {
+          const time = timeMap.toPlot(barTimeSec(b.ts));
+          if (time === null) return [];
+          const points: ({ time: UTCTimestamp; value: number } | { time: UTCTimestamp })[] = [];
+          // In a compressed session view, break the EMA line at real-time jumps
+          // so two separate sessions are not visually joined together.
+          if (compactSession && i > 0) {
+            const prevReal = barTimeSec(bars[i - 1].ts);
+            if (barTimeSec(b.ts) - prevReal > 300) {
+              const prevPlot = timeMap.toPlot(prevReal);
+              if (prevPlot !== null && time - prevPlot > 1) {
+                points.push({ time: (prevPlot + 1) as UTCTimestamp });
+              }
+            }
+          }
+          if (b.ema20 !== null && b.ema20 !== undefined) {
+            points.push({ time, value: b.ema20 as number });
+          }
+          return points;
+        })
+      );
+    }
+
     prevBarsMetaRef.current = { len: bars.length, firstTs, replay: replayActive };
 
     if (datasetKeyRef.current !== datasetKey) {
       datasetKeyRef.current = datasetKey;
-      // A single-bar replay step changes the dataset key (length), but must NOT
-      // reset the user's zoom/pan. Keep the current logical range and only pan
-      // by the minimum amount needed so the newest bar stays visible.
-      const isReplayStep =
-        replayActive &&
-        prevMeta !== null &&
-        prevMeta.replay &&
-        prevMeta.firstTs === firstTs &&
-        Math.abs(bars.length - prevMeta.len) === 1;
+      // A forward replay step uses series.update(); seeking/backtracking uses setData().
       if (isReplayStep) {
-        if (bars.length > (prevMeta?.len ?? 0)) {
+        if (bars.length > prevMeta.len) {
           const ts = chart.timeScale();
           const range = ts.getVisibleLogicalRange();
           if (range) {
-            // Keep the newest bar visible with the same right padding the user
-            // currently has, preserving zoom level and pan direction.
             const rightPad = Math.max(2, Math.min(range.to - (bars.length - 2), 40));
             replayRightPadRef.current = rightPad;
             const neededTo = bars.length - 1 + rightPad;
@@ -1803,16 +1837,12 @@ export default function ChartPanel({
           }
         }
       } else if (replayActive) {
-        // Entering replay or seeking: anchor the newest bar near the right edge
-        // with a stable ~112-bar window, so stepping never rescales the chart.
         const to = bars.length - 1 + replayRightPadRef.current;
         const from = to - 112;
         chart.timeScale().setVisibleLogicalRange({ from, to });
       } else {
         const from = Math.max(0, bars.length - 112);
         chart.timeScale().setVisibleLogicalRange({ from, to: bars.length + 3 });
-        // New dataset (symbol switch / leaving replay): drop any custom
-        // price-axis zoom so the fresh series auto-fits its own range.
         chart.priceScale("right").applyOptions({
           autoScale: true,
           scaleMargins: { ...DEFAULT_PRICE_MARGINS },
@@ -1820,7 +1850,7 @@ export default function ChartPanel({
       }
     }
     scheduleOverlay();
-  }, [bars, datasetKey, timeMap, replayActive, scheduleOverlay]);
+  }, [bars, datasetKey, timeMap, replayActive, compactSession, scheduleOverlay]);
 
   // EMA visibility.
   useEffect(() => {

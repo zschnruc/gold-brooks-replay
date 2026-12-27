@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon, DatabaseIcon, DownloadIcon } from "./Icons";
-import { decodeOfflineFile, OFFLINE_SAMPLE_CSV, parseOfflineCsv, type OfflineImportResult, type OfflineMarket } from "../standalone/offlineData.ts";
+import { decodeOfflineFile, OFFLINE_SAMPLE_CSV, type OfflineImportResult, type OfflineMarket } from "../standalone/offlineData.ts";
+import { parseOfflineInWorker } from "../standalone/offlineWorkerClient.ts";
 
 interface Props {
   onImport: (result: OfflineImportResult) => void;
@@ -46,7 +47,7 @@ export default function OfflineImport({ onImport }: Props) {
     await new Promise<void>((resolve) => window.setTimeout(resolve, 30));
     try {
       const text = await decodeOfflineFile(file);
-      const result = parseOfflineCsv(text, { fileName: file.name, symbol, market });
+      const result = await parseOfflineInWorker(text, { fileName: file.name, symbol, market });
       onImport(result);
       setOpen(false);
     } catch (e) {

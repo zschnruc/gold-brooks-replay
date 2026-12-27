@@ -21,7 +21,7 @@ import { randomReplayIndex } from "../lib/replayRandom";
 import { findReplayTime, toReplayInputValue } from "../lib/replayTime";
 import { fmtPercent, fmtPrice, fmtShort, goldSessionCN } from "../lib/format";
 import {
-  evaluateTrading,
+  createTradingEvaluator,
   loadTradeCommands,
   makeCommandId,
   paperCurrencyFor,
@@ -294,10 +294,11 @@ export default function StandaloneApp() {
   const tradingCursor = replayActive ? replayCursor : Math.max(0, bars.length - 1);
   const tradeCurrency = paperCurrencyFor(inst.market);
   const tradeQtyUnit = qtyUnitFor(inst.market);
-  const trading = useMemo(
-    () => evaluateTrading(tradeCommands, bars, tradingCursor, { currency: tradeCurrency }),
-    [tradeCommands, bars, tradingCursor, tradeCurrency]
+  const tradingEvaluator = useMemo(
+    () => createTradingEvaluator(tradeCommands, bars, { currency: tradeCurrency }),
+    [tradeCommands, bars, tradeCurrency]
   );
+  const trading = useMemo(() => tradingEvaluator(tradingCursor), [tradingEvaluator, tradingCursor]);
   const tradeCurrentBar = bars.length ? bars[Math.min(Math.max(tradingCursor, 0), bars.length - 1)] : null;
 
   useEffect(() => {
