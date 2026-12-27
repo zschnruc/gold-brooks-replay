@@ -36,6 +36,7 @@ import {
   barTimeSec,
   directionCN,
   fmtClock,
+  fmtDateTime,
   fmtMoney,
   fmtQty,
   goldSessionCN,
@@ -1588,7 +1589,7 @@ export default function ChartPanel({
         },
       },
       localization: {
-        timeFormatter: (time: Time) => fmtShort(new Date(timeMapRef.current.toReal(Number(time)) * 1000).toISOString()),
+        timeFormatter: (time: Time) => fmtDateTime(new Date(timeMapRef.current.toReal(Number(time)) * 1000)),
         priceFormatter: (price: number) => price.toFixed(2),
       },
       crosshair: {
@@ -2343,7 +2344,7 @@ export default function ChartPanel({
       {hover && activeTool === "cursor" && (
         <div className="chart-tooltip" style={hoverStyle}>
           <div className="tt-head">
-            <span>{fmtShort(hover.bar.ts)}</span>
+            <span>{fmtDateTime(hover.bar.ts)}</span>
             <span className="tt-session">
               {sessionLabel(hover.bar.session_date)} · {goldSessionCN(hover.bar.gold_session)}
             </span>

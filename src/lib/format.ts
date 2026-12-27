@@ -32,7 +32,7 @@ export function fmtShort(ts: string | null | undefined): string {
   return `${p.mo}-${p.d} ${p.h}:${p.mi}`;
 }
 
-export function fmtDateTime(ts: string | null | undefined): string {
+export function fmtDateTime(ts: string | number | Date | null | undefined): string {
   if (!ts) return "—";
   const p = parts(ts);
   return `${p.y}-${p.mo}-${p.d} ${p.h}:${p.mi}`;
