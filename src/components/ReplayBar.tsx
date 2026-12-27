@@ -1,5 +1,7 @@
+import { useEffect, useState, type FormEvent } from "react";
 import { PauseIcon, PlayIcon, StepBackIcon, StepForwardIcon } from "./Icons";
 import { fmtClock, fmtPercent, fmtPrice, fmtShort } from "../lib/format";
+import { toReplayInputValue } from "../lib/replayTime";
 import type { Bar } from "../types";
 
 const SPEEDS = [0.5, 1, 2, 4, 8];
@@ -13,8 +15,11 @@ interface Props {
   currentBar: Bar | null;
   prevBar: Bar | null;
   clickedBar: Bar | null;
+  firstBar: Bar | null;
+  lastBar: Bar | null;
   onStart: () => void;
   onStartRandom: () => void;
+  onStartAt: (value: string) => string | null;
   onStartFromBar: () => void;
   onExit: () => void;
   onTogglePlay: () => void;
@@ -32,8 +37,11 @@ export default function ReplayBar({
   currentBar,
   prevBar,
   clickedBar,
+  firstBar,
+  lastBar,
   onStart,
   onStartRandom,
+  onStartAt,
   onStartFromBar,
   onExit,
   onTogglePlay,
@@ -41,7 +49,21 @@ export default function ReplayBar({
   onSeek,
   onSpeed,
 }: Props) {
+  const [targetTime, setTargetTime] = useState("");
+  const [timeError, setTimeError] = useState("");
+
+  useEffect(() => {
+    if (active || !firstBar) return;
+    setTargetTime(toReplayInputValue(firstBar.ts));
+    setTimeError("");
+  }, [active, firstBar?.ts]);
+
   if (!active) {
+    const submitTime = (event: FormEvent) => {
+      event.preventDefault();
+      const error = onStartAt(targetTime);
+      setTimeError(error ?? "");
+    };
     return (
       <div className="replay-bar replay-idle">
         <button type="button" className="replay-start" onClick={onStart} disabled={total === 0} title="从第一根 K 线开始逐根回放">
@@ -60,6 +82,27 @@ export default function ReplayBar({
           </svg>
           随机回放
         </button>
+        <form className="replay-time-form" onSubmit={submitTime}>
+          <label>
+            <span className="sr-only">回放开始时间（北京时间）</span>
+            <input
+              type="datetime-local"
+              value={targetTime}
+              min={firstBar ? toReplayInputValue(firstBar.ts) : undefined}
+              max={lastBar ? toReplayInputValue(lastBar.ts) : undefined}
+              step={60}
+              disabled={total === 0}
+              onChange={(event) => { setTargetTime(event.target.value); setTimeError(""); }}
+              aria-label="回放开始时间（北京时间）"
+              aria-describedby={timeError ? "replay-time-error" : undefined}
+              required
+            />
+          </label>
+          <button type="submit" className="replay-start replay-time-submit" disabled={total === 0} title="从该时间之后的第一根实际 K 线暂停回放（北京时间）">
+            指定时间回放
+          </button>
+        </form>
+        {timeError && <span className="replay-time-error" id="replay-time-error" role="alert">{timeError}</span>}
         {clickedBar && (
           <button
             type="button"
@@ -71,7 +114,7 @@ export default function ReplayBar({
           </button>
         )}
         <span className="replay-idle-hint">
-          点击图表任意 K 线可从该根开始逐根回放（保留此前所有 K 线）；进入回放后默认暂停，点 ▶ 播放或按 → 手动逐根推进（回放中需先「退出」才能重新选择起点，避免误触）。在底部「模拟交易」面板用 BUY / SELL 市价开仓、挂单、设置止损止盈 · ← / → 单步，空格播放/暂停
+          指定时间使用北京时间，休市时段自动定位到下一根实际 K 线；也可点击图表选起点。进入回放后默认暂停，点 ▶ 播放或按 → 手动逐根推进 · ← / → 单步，空格播放/暂停
         </span>
       </div>
     );

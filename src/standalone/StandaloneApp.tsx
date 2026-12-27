@@ -18,6 +18,7 @@ import {
 } from "../lib/chartDrawings";
 import { loadChartLayers, saveChartLayers, type ChartLayers } from "../lib/chartLayers";
 import { randomReplayIndex } from "../lib/replayRandom";
+import { findReplayTime, toReplayInputValue } from "../lib/replayTime";
 import { fmtPercent, fmtPrice, fmtShort, goldSessionCN } from "../lib/format";
 import {
   evaluateTrading,
@@ -333,6 +334,29 @@ export default function StandaloneApp() {
     setClickedBar(picked);
     setActiveTool("cursor");
     showToast({ type: "info", message: `已随机选择 ${fmtShort(picked.ts)}，后续还有 ${bars.length - idx - 1} 根 K 线` });
+  }, [bars, showToast]);
+
+  /** Start at the first actual bar at or after a requested Beijing wall time. */
+  const startReplayAt = useCallback((value: string): string | null => {
+    const found = findReplayTime(bars, value);
+    const range = bars.length ? `${toReplayInputValue(bars[0].ts).replace("T", " ")} 至 ${toReplayInputValue(bars[bars.length - 1].ts).replace("T", " ")}` : "暂无数据";
+    if (found.status === "empty") return "请选择回放日期和时间";
+    if (found.status === "invalid") return "请输入有效的日期和时间";
+    if (found.status === "before") return `所选时间早于数据范围（${range}）`;
+    if (found.status === "after") return `所选时间晚于数据范围（${range}）`;
+    const picked = bars[found.index];
+    setReplayIndex(found.index);
+    setReplayPlaying(false);
+    setReplayActive(true);
+    setClickedBar(picked);
+    setActiveTool("cursor");
+    showToast({
+      type: "info",
+      message: found.exact
+        ? `已从 ${toReplayInputValue(picked.ts).replace("T", " ")} 开始回放`
+        : `该时刻没有交易，已定位到下一根 ${toReplayInputValue(picked.ts).replace("T", " ")}`,
+    });
+    return null;
   }, [bars, showToast]);
 
   /** Click any candle to keep earlier bars and replay from there; while replay
@@ -870,8 +894,11 @@ export default function StandaloneApp() {
                 currentBar={replayBars[replayBars.length - 1] ?? null}
                 prevBar={replayBars.length > 1 ? replayBars[replayBars.length - 2] : null}
                 clickedBar={clickedBar}
+                firstBar={bars[0] ?? null}
+                lastBar={bars[bars.length - 1] ?? null}
                 onStart={startReplay}
                 onStartRandom={startRandomReplay}
+                onStartAt={startReplayAt}
                 onStartFromBar={startReplayFromClicked}
                 onExit={exitReplay}
                 onTogglePlay={toggleReplayPlay}

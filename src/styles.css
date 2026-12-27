@@ -1142,6 +1142,41 @@ code {
   border-color: var(--gold);
   color: var(--gold-deep);
 }
+.replay-time-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.replay-time-form input {
+  width: 174px;
+  height: 29px;
+  padding: 3px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--ink-2);
+  font: 500 11px/1.2 var(--font-sans);
+  color-scheme: light;
+}
+.replay-time-form input:hover:not(:disabled) { border-color: var(--gold-line); }
+.replay-time-form input:focus-visible {
+  outline: none;
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(178, 134, 59, 0.14);
+}
+.replay-time-form input:disabled { opacity: 0.45; cursor: not-allowed; }
+.replay-time-submit { padding-inline: 9px; }
+.replay-time-error {
+  flex: 1 1 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--bull);
+  background: var(--bull-soft);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.replay-idle { flex-wrap: wrap; }
 .replay-idle-hint {
   font-size: 10.5px;
   color: var(--muted-2);
@@ -5398,6 +5433,20 @@ code {
     height: 32px;
     padding: 0 10px;
   }
+  .replay-time-form {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .replay-time-form label { min-width: 0; }
+  .replay-time-form input {
+    width: 100%;
+    height: 44px;
+    font-size: 13px;
+  }
+  .replay-time-submit { min-height: 44px; }
+  .replay-time-error { padding: 7px 9px; }
   /* Two explicit rows: [tag | big step buttons | exit at far right] /
      [position | scrubber | speed] — exit never sits beside 下一根. */
   .replay-bar.replay-active {
